@@ -163,8 +163,8 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
             }
         }
         item { DayPanel(s, vm, selected, eventsByDay[selected].orEmpty(), annByDay[selected].orEmpty().map { it.title to it.kind }, showCycle, sheet) }
-        item { CalorieCard(s, vm, selected, sheet) }
         item { DayJournal(s, vm, selected, sheet) }
+        item { CalorieCard(s, vm, selected, sheet) }
         val upcoming = s.events.filter { !it.localDate.isBefore(today) && it.status != "cancelled" }.sortedBy { it.start }
         item { SectionTitle("接下來的約會", trailing = "${upcoming.size} 個") }
         if (upcoming.isEmpty()) item { CuteCard { EmptyState("還沒有約會，約一下吧", "🗓️") } }

@@ -41,6 +41,8 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // 七百多個測試（很多會畫整頁的截圖）在同一個 JVM 跑：預設的 512 MB 不夠
+            all { it.maxHeapSize = "2g" }
         }
     }
 }
