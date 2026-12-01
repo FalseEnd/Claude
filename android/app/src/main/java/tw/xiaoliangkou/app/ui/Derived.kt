@@ -1,6 +1,5 @@
 package tw.xiaoliangkou.app.ui
 
-import tw.xiaoliangkou.app.core.Catalog
 import tw.xiaoliangkou.app.core.Cycle
 import tw.xiaoliangkou.app.core.Dates
 import tw.xiaoliangkou.app.core.Geo
@@ -28,8 +27,6 @@ object Derived {
             .mapNotNull { m -> m.createdAt.toInstantOrNull()?.let { it to m } }
             .filter { Fmt.localDate(it.first) == day }
             .maxByOrNull { it.first }?.second
-
-    fun partnerNeedsComfort(s: AppState) = Catalog.mood(moodToday(s, s.partner?.id)?.mood)?.needsComfort == true
 
     /** 首頁「收到的安撫」只看最近幾天收到的 */
     const val RECEIVED_DAYS = 3L

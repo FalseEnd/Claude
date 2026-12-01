@@ -48,7 +48,7 @@ internal object CatBitmaps {
 }
 
 internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, cell: Int) {
-    private val grid = 32
+    private val grid = PoseMorph.GRID
     private val vertices = FloatArray((grid + 1) * (grid + 1) * 2)
     private val destination = RectF()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -56,18 +56,49 @@ internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, c
     private val eyeY = if (cell == 12) .344f else .362f
     private val eyeCenter = if (cell == 14) .473f else .453f
 
-    fun draw(scope: DrawScope, left: Float, top: Float, side: Float, pose: CatPose, opacity: Float) = with(scope) {
+    fun draw(
+        scope: DrawScope, left: Float, top: Float, side: Float, pose: CatPose, opacity: Float,
+        morphTarget: CatDrawing? = null, morphAmount: Float = 0f,
+    ) = with(scope) {
         if (opacity <= 0f) return@with
         paint.alpha = (opacity * 255).roundToInt()
-        if (drawing == CatDrawing.SLEEPING || pose == neutral) {
+        val morphing = morphAmount > 0f && morphTarget != null && morphTarget != drawing
+        if (!morphing && (drawing == CatDrawing.SLEEPING || pose == neutral)) {
             destination.set(left, top, left + side, top + side)
             drawIntoCanvas { it.nativeCanvas.drawBitmap(bitmap, null, destination, paint) }
             return@with
         }
         if (drawing == CatDrawing.PLAYING) {
-            drawPlaying(this, left, top, side, pose)
-            return@with
+            setPlayingVertices(left, top, side, pose)
+        } else {
+            setBodyVertices(left, top, side, pose)
         }
+        if (morphing && morphTarget != null) {
+            val shifts = PoseMorph.shifts(drawing, morphTarget, pose.faceRight)
+            val travel = side * morphAmount
+            for (i in vertices.indices) vertices[i] += shifts[i] * travel
+        }
+        drawIntoCanvas { it.nativeCanvas.drawBitmapMesh(bitmap, grid, grid, vertices, 0, null, 0, paint) }
+        if (pose.lick > .04f && (drawing == CatDrawing.GROOMING || drawing == CatDrawing.SITTING)) {
+            // 嘴也從該格變形後的位置取樣，舌頭會隨著轉頭與低頭移動。
+            val u = face.x * grid
+            val v = face.y * grid
+            val col = u.toInt()
+            val row = v.toInt()
+            val vertex = (row * (grid + 1) + col) * 2
+            val below = vertex + 2 * (grid + 1)
+            fun at(axis: Int): Float {
+                val topValue = vertices[vertex + axis] + (vertices[vertex + axis + 2] - vertices[vertex + axis]) * (u - col)
+                val bottom = vertices[below + axis] + (vertices[below + axis + 2] - vertices[below + axis]) * (u - col)
+                return topValue + (bottom - topValue) * (v - row)
+            }
+            val amount = pose.lick
+            drawOval(Color(0xFFCC827C).copy(alpha = opacity * amount),
+                Offset(at(0) - .012f * side, at(1) - .007f * side), Size(side * .024f, side * (.008f + .032f * amount)))
+        }
+    }
+
+    private fun setBodyVertices(left: Float, top: Float, side: Float, pose: CatPose) {
         val sitting = drawing == CatDrawing.SITTING
         val grooming = drawing == CatDrawing.GROOMING
         val eating = drawing == CatDrawing.EATING
@@ -99,17 +130,11 @@ internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, c
             vertices[i++] = left + (x + dx) * side
             vertices[i++] = top + (y + dy) * side
         }
-        drawIntoCanvas { it.nativeCanvas.drawBitmapMesh(bitmap, grid, grid, vertices, 0, null, 0, paint) }
-        if (pose.lick > .04f && (grooming || sitting)) {
-            val amount = pose.lick
-            val x = face.x + headX + .08f * roll
-            drawOval(Color(0xFFCC827C).copy(alpha = opacity * amount), Offset(left + side * (x - .012f),
-                top + side * (face.y + headY - .007f)), Size(side * .024f, side * (.008f + .032f * amount)))
-        }
     }
+
     // The outstretched and tucked paws have distinct silhouettes in the side-view painting.
     // Influence grows away from each shoulder or hip so toes travel farther than joints.
-    private fun drawPlaying(scope: DrawScope, left: Float, top: Float, side: Float, pose: CatPose) {
+    private fun setPlayingVertices(left: Float, top: Float, side: Float, pose: CatPose) {
         var i = 0
         for (row in 0..grid) for (column in 0..grid) {
             val x = column.toFloat() / grid
@@ -126,7 +151,6 @@ internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, c
             vertices[i++] = left + localX * side
             vertices[i++] = top + (y + dy) * side
         }
-        scope.drawIntoCanvas { it.nativeCanvas.drawBitmapMesh(bitmap, grid, grid, vertices, 0, null, 0, paint) }
     }
 
     private fun band(value: Float, center: Float, radius: Float) =
