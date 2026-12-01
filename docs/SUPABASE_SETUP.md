@@ -76,6 +76,8 @@ App 0.2 加了個人資料（身高、血型、喜歡的東西…）、只有自
 > 只要執行一次，兩個人其中一個做就好。不小心多跑一次也沒關係，已經存的資料不會受影響。
 > 如果是在這次更新之後才建立的專案，第 2 步的 setup.sql 已經包含這些內容，不用再執行。
 
+**App 0.5.0（狗狗、卡路里）**：再跑一次 upgrade-v2.sql，就能貓和狗各養一隻（`pets` 的主鍵換成「配對＋貓或狗」、多了混種的 `coat2`；已經養的小貓不受影響），日曆也能記每天吃了多少（多了 `calorie_items`、`calorie_goals` 兩張表和記錄、設定目標的函式）。沒跑的話小貓照常能養，狗狗和卡路里會寫「再更新一次資料庫」。兩支手機都要更新到 0.5.0 才看得到狗狗（舊版 App 只看得到小貓，不會出錯）。
+
 **App 0.3.1（更多貓咪）**：再跑一次 upgrade-v2.sql，貓咪就有 15 種可以選，養了的也能換品種；沒跑的話新的 9 種先鎖起來。兩支手機都要更新到 0.3.1。
 
 **App 0.3.0（一起養的小貓、手機溫度）**：再跑一次 upgrade-v2.sql，就能兩個人一起養一隻小貓（多了 pets、pet_events 兩張表和照顧小貓的函式；有 pg_cron 的話，也會排好晚上 8 點以後提醒還沒餵的排程），對方的手機卡片也會顯示手機溫度。沒跑的話首頁會寫「再更新一次資料庫就能養了」，其他功能照常。兩支手機都要更新到 0.3.0。
@@ -112,6 +114,7 @@ GIPHY 貼圖在資料庫只存一小段 id，圖片直接從 GIPHY 載入，不�
 | App 說「資料庫需要更新」 | 照上面「更新資料庫」那一節執行 upgrade-v2.sql |
 | 執行 upgrade-v2.sql 出現「check constraint "comforts_kind_check"（或 notification_prefs_kind_check）… is violated by some row」 | 用的是舊的 upgrade-v2.sql（送過 0.2.6 才有的安撫之後再執行就會這樣，整個沒有更新、資料也沒動到）。重新從 GitHub 複製最新的 upgrade-v2.sql 再執行一次 |
 | 首頁寫「再更新一次資料庫就能養了」 | 再執行一次最新的 upgrade-v2.sql（0.3.0 加了小貓），兩支手機都要更新到 0.3.0 |
+| 狗狗、日曆的卡路里寫「再更新一次資料庫」 | 再執行一次最新的 upgrade-v2.sql（0.5.0 加了狗狗和卡路里），兩支手機都要更新到 0.5.0 |
 | 看不到對方的手機名稱、電信 | 再執行一次 upgrade-v2.sql（0.2.1 加了這兩個欄位），而且兩支手機都要更新到 0.2.1 |
 | 記心情、送安撫的畫面沒有「加一張 GIPHY 貼圖」的按鈕 | 執行最新的 upgrade-v2.sql（0.2.2 加了貼圖；App 寫著「再執行一次 upgrade-v2.sql 就能用 GIPHY 貼圖」或「執行 upgrade-v2.sql 就能用 GIPHY 貼圖」就是這個原因），而且兩支手機都要更新到 0.2.2 |
 | App 說「GIPHY 的 key 不能用了」、「GIPHY 說這個 key 不能用」或「這看起來不是 GIPHY 的 API key」 | key 沒有整串複製到，或申請時沒有選 **API**（不是 SDK）；也可能在 GIPHY Developers 被刪掉或停用了。到 [GIPHY Developers](https://developers.giphy.com/dashboard/) 複製整串 key（或照 README 的「GIPHY 貼圖怎麼設定」重新申請一個），在選貼圖的畫面或「我的 › Supabase 與帳號 › GIPHY 貼圖」貼上 |
