@@ -44,7 +44,7 @@ internal data class CatPose(
     val ears: Float = 0f,
     val toolStroke: Float = 0f,
     val toyX: Float = 0f,
-    val playBlend: Float = 0f,
+    val drawingBlend: Float = 0f,
     val faceRight: Boolean = false,
     val stride: Float = 0f,
     val kick: Float = 0f,
@@ -84,13 +84,15 @@ private fun Float.hop(start: Float, land: Float): Float {
 }
 
 private fun eatingPose(time: Float): CatPose {
-    val bend = time.hold(.06f, .26f, .70f, .88f)
+    val bend = time.hold(.025f, .32f, .67f, .93f)
     val bite = time.hold(.26f, .30f, .32f, .37f) +
         time.hold(.40f, .45f, .46f, .51f) +
         time.hold(.55f, .61f, .62f, .68f)
     val finish = time.hold(.84f, .90f, .92f, .97f)
     return CatPose(
-        squash = .24f * bend,
+        // 先循著碗沿低頭，咬完才抬起下巴，最後一下舔嘴仍在坐姿可見。
+        drawingBlend = time.hold(.075f, .31f, .68f, .89f),
+        squash = .19f * bend,
         headX = -.018f * bend,
         headY = .158f * bend + .035f * bite,
         headRoll = -.055f * bend,
@@ -102,60 +104,65 @@ private fun eatingPose(time: Float): CatPose {
 }
 
 private fun pouncingPose(time: Float): CatPose {
-    val windUp = time.hold(.03f, .15f, .20f, .27f)
-    val jump = time.hop(.25f, .55f)
-    val reach = time.hold(.28f, .36f, .43f, .54f)
-    val landing = time.hold(.52f, .59f, .62f, .73f)
-    val lean = time.hold(.18f, .47f, .63f, .95f)
+    val windUp = time.hold(.02f, .17f, .22f, .34f)
+    val launch = time.hold(.18f, .34f, .62f, .86f)
+    val jump = time.hop(.26f, .62f)
+    val reach = time.hold(.27f, .39f, .48f, .63f)
+    val landing = time.hold(.56f, .67f, .70f, .85f)
+    val lean = time.hold(.17f, .48f, .66f, .98f)
     return CatPose(
-        playBlend = time.hold(.17f, .26f, .60f, .73f),
+        drawingBlend = time.hold(.13f, .34f, .61f, .86f),
         faceRight = true,
-        stride = 1f - 2f * reach,
-        kick = 2f * jump - 1f,
+        stride = launch - 1.86f * reach - .5f * landing,
+        kick = 1.30f * jump - .73f * landing,
         x = .095f * lean,
-        lift = .21f * jump,
-        squash = .16f * windUp - .046f * jump + .13f * landing,
-        tilt = (9f * jump) - (6f * landing),
+        lift = .20f * jump,
+        squash = .18f * windUp - .04f * jump + .16f * landing,
+        tilt = 8f * jump - 5.5f * landing,
         headX = .049f * reach,
-        headY = -.04f * reach + .037f * landing,
+        headY = -.04f * reach + .048f * landing,
         headRoll = .11f * reach,
-        paw = .21f * reach,
+        paw = .19f * reach + .035f * landing,
         pawX = .12f * reach,
         tail = -.044f * lean,
-        tailY = -.088f * jump,
+        tailY = -.088f * jump + .025f * landing,
         ears = .50f * windUp,
         toyX = .21f - .04f * time.ramp(.04f, .36f) + .10f * time.ramp(.44f, .62f) -
             .06f * time.ramp(.67f, .99f),
     )
 }
 
-private fun laserPosition(time: Float) =
-    .29f * time.ramp(.05f, .20f) - .60f * time.ramp(.29f, .47f) +
-        .55f * time.ramp(.57f, .74f) - .24f * time.ramp(.84f, 1f)
-
 private fun chasingPose(time: Float): CatPose {
-    val target = laserPosition(time)
-    val chase = laserPosition(time - .05f) * (1f - time.ramp(.86f, .99f))
-    val going = (target - chase).coerceIn(-.20f, .20f)
-    val steps = time.hop(.18f, .29f) + time.hop(.38f, .51f) + time.hop(.67f, .79f)
-    val crouch = time.hold(.08f, .20f, .80f, .99f)
+    // 兩段追逐之間留一次完整的踩地轉身；轉向的那一刻，前掌承重、腹部仍貼近地面。
+    val turnTime = .48f
+    val pivot = time.hold(.33f, turnTime, turnTime, .58f)
+    val crouch = time.hold(.025f, .17f, .79f, .985f)
+    val moving = time.hold(.05f, .17f, .32f, .46f) + time.hold(.49f, .59f, .78f, .92f)
+    val travel = .21f * time.ramp(.105f, .43f) - .24f * time.ramp(.49f, .84f)
+    val recenter = .03f * time.ramp(.84f, 1f)
+    val target = .36f * time.ramp(.03f, .27f) - .72f * time.ramp(.36f, .73f) +
+        .36f * time.ramp(.85f, 1f)
+    val stride = sin(2 * PI * ((time - .10f) * 4.1f)).toFloat()
+    val hind = sin(2 * PI * ((time - .145f) * 4.1f)).toFloat()
+    val bound = time.hop(.13f, .32f) + time.hop(.55f, .70f) + .54f * time.hop(.73f, .83f)
+    val watch = (target - travel - recenter).coerceIn(-.22f, .22f)
+    val brake = time.hold(.29f, .38f, .43f, .50f) + time.hold(.77f, .84f, .86f, .95f)
     return CatPose(
-        playBlend = time.hold(.03f, .10f, .23f, .29f) + time.hold(.29f, .35f, .51f, .57f) +
-            time.hold(.57f, .63f, .79f, .845f) + time.hold(.845f, .89f, .94f, .99f),
-        faceRight = time < .29f || time in .57f.. .845f,
-        stride = sin(time * 12f * PI).toFloat(),
-        kick = sin((time - .042f) * 12f * PI).toFloat(),
-        x = .70f * chase,
-        lift = .052f * steps,
-        squash = .12f * crouch - .05f * steps,
-        tilt = 36f * going,
-        headX = .30f * going,
-        headY = .052f * crouch,
-        headRoll = .9f * going,
-        paw = .095f * steps,
-        pawX = .24f * going,
-        tail = -.20f * going,
-        tailY = -.052f * crouch,
+        drawingBlend = time.hold(.045f, .20f, .77f, .97f) * (1f - pivot),
+        faceRight = time < turnTime,
+        stride = moving * stride,
+        kick = moving * hind,
+        x = travel + recenter,
+        lift = .045f * bound,
+        squash = .12f * crouch + .115f * pivot + .052f * brake,
+        tilt = 26f * watch * crouch,
+        headX = .32f * watch * crouch,
+        headY = .045f * crouch + .082f * pivot,
+        headRoll = .48f * watch * crouch,
+        paw = .082f * bound + .055f * pivot,
+        pawX = -.060f * pivot,
+        tail = -.22f * watch * crouch,
+        tailY = -.072f * crouch - .04f * pivot,
         ears = .45f * crouch,
         toyX = target,
     )
@@ -167,7 +174,7 @@ private fun battingPose(time: Float): CatPose {
     val bat = time.hold(.35f, .43f, .48f, .57f)
     val followThrough = time.hold(.47f, .57f, .65f, .87f)
     return CatPose(
-        playBlend = time.hold(.13f, .23f, .72f, .85f),
+        drawingBlend = time.hold(.085f, .29f, .69f, .94f),
         stride = liftPaw - 2f * bat,
         tap = bat,
         kick = .85f * liftPaw - followThrough,
@@ -242,6 +249,8 @@ private fun groomingPose(time: Float): CatPose {
         time.hold(.47f, .53f, .55f, .61f) +
         time.hold(.64f, .69f, .71f, .76f)
     return CatPose(
+        // 抬掌靠近臉時才進入舔掌姿勢，最後一舔結束後再放回地面。
+        drawingBlend = time.hold(.105f, .335f, .74f, .955f),
         squash = .071f * bend,
         headX = -.073f * bend,
         headY = .101f * bend + .028f * lick,

@@ -87,7 +87,7 @@ import tw.xiaoliangkou.app.ui.components.Avatar
 import tw.xiaoliangkou.app.ui.components.BatteryPill
 import tw.xiaoliangkou.app.ui.components.ButtonRow
 import tw.xiaoliangkou.app.ui.components.CountUpText
-import tw.xiaoliangkou.app.ui.components.CoupleCats
+import tw.xiaoliangkou.app.ui.components.HomeMoodCats
 import tw.xiaoliangkou.app.ui.components.CuteButton
 import tw.xiaoliangkou.app.ui.components.CuteCard
 import tw.xiaoliangkou.app.ui.components.CuteField
@@ -109,10 +109,12 @@ import java.time.LocalDate
 fun HomeScreen(s: AppState, vm: AppViewModel, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
     // 最近收到、還沒看過的安撫（最新的一則）：放在手機狀態上面，一打開就看得到
     val received = Derived.receivedComfort(s)
+    val myMood = Derived.moodToday(s, s.myId)
+    val partnerMood = if (s.partnerSharing?.shareMood == true) Derived.moodToday(s, s.partner?.id) else null
     // 每一項都有 key：安撫的卡片出現、消失時，畫面不會跳
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "top") { TopBar(s, open) }
-        item(key = "hero") { Hero(s) }
+        item(key = "hero") { Hero(s, myMood, partnerMood) }
         if (s.mySharing?.paused == true) item(key = "paused") {
             Banner("🙈", "你暫停分享到 ${Fmt.time(s.mySharing.pausedUntilInstant!!)}，${s.partnerName} 看得到你暫停了。", Cute.colors.butter.copy(alpha = 0.35f)) {
                 SoftButton("恢復", small = true) { vm.act("已恢復分享") { it.pauseSharing(0) } }
@@ -120,7 +122,7 @@ fun HomeScreen(s: AppState, vm: AppViewModel, open: (String) -> Unit, sheet: (Sh
         }
         if (received != null) item(key = "received") { ReceivedComfort(s, vm, received) }
         item(key = "phone") { PhoneCard(s, vm, open) }
-        item(key = "mood") { MoodCard(s, open, sheet) }
+        item(key = "mood") { MoodCard(s, myMood, partnerMood, open, sheet) }
         if (s.paired) item(key = "pet") { HomePetCard(s, vm, open) }
         if (s.paired) item(key = "weather") { HomeWeatherCard(s, vm, open) }
         item(key = "quick") { QuickActions(s, open, sheet) }
@@ -190,7 +192,7 @@ private fun TopBar(s: AppState, open: (String) -> Unit) {
 }
 
 @Composable
-private fun Hero(s: AppState) {
+private fun Hero(s: AppState, myMood: Mood?, partnerMood: Mood?) {
     val since = s.togetherSince
     val days = since?.let { Dates.daysTogether(it, LocalDate.now()) }
     Column(
@@ -199,11 +201,10 @@ private fun Hero(s: AppState) {
             .padding(top = 12.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CoupleCats(partnerSad = Derived.partnerNeedsComfort(s), height = 120.dp)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
-            Text(s.me?.displayName ?: "我", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text(s.partnerName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        HomeMoodCats(
+            myName = s.me?.displayName ?: "我", myMood = Catalog.mood(myMood?.mood),
+            partnerName = s.partnerName, partnerMood = Catalog.mood(partnerMood?.mood),
+        )
         if (days != null) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("在一起", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
@@ -446,9 +447,7 @@ private fun NetworkTile(d: DeviceStatus, modifier: Modifier) {
 }
 
 @Composable
-private fun MoodCard(s: AppState, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
-    val pm = if (s.partnerSharing?.shareMood == true) Derived.moodToday(s, s.partner?.id) else null
-    val mm = Derived.moodToday(s, s.myId)
+private fun MoodCard(s: AppState, mm: Mood?, pm: Mood?, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
     CuteCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("今天的心情", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
