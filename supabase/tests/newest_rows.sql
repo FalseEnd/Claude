@@ -58,6 +58,11 @@ select public.app_set_notification_prefs('{"pet": false, "memo": false}');
 select public.app_adopt_pet('{"name": "麻糬", "coat": "ragdoll"}');
 select public.app_pet_action('{"action": "pet"}');
 select public.app_report_device('{"batteryLevel": 50, "network": "wifi", "batteryTemp": 36.5, "thermal": 1}');
+-- 0.5.0：還養了一隻混種狗、記了卡路里和目標
+select public.app_adopt_pet('{"species": "dog", "name": "柴臘", "coat": "shiba", "coat2": "dachshund"}');
+select public.app_pet_action('{"species": "dog", "action": "pet"}');
+select public.app_add_calorie(jsonb_build_object('day', (now() at time zone 'Asia/Taipei')::date, 'meal', 'lunch', 'name', '牛肉麵', 'kcal', 650));
+select public.app_set_calorie_goal(jsonb_build_object('day', (now() at time zone 'Asia/Taipei')::date, 'kcal', 1700));
 \else
 select public.app_set_notification_prefs('{"memo": false}');
 \endif
@@ -75,10 +80,16 @@ select pg_temp.ok(public.app_pet()->'pet'->>'name' = '麻糬' and public.app_pet
                   and (public.app_pet()->'pet'->>'xp')::int = 2, 'the cat (a newer breed) survives the upgrade');
 select pg_temp.ok((select battery_temp = 36.5 and thermal = 1 from public.device_status where user_id = '00000000-0000-0000-0000-0000000000c2'),
                   'the phone temperature survives the upgrade');
+select pg_temp.ok(public.app_pet('{"species": "dog"}')->'pet' @> '{"name": "柴臘", "coat": "shiba", "coat2": "dachshund", "xp": 2}'
+                  and public.app_pets()->'cat'->'pet'->>'name' = '麻糬' and (select count(*) from public.pets) = 2,
+                  'the mixed dog and the cat both survive the upgrade');
+select pg_temp.ok(public.app_calories(jsonb_build_object('from', (now() at time zone 'Asia/Taipei')::date, 'to', (now() at time zone 'Asia/Taipei')::date))
+                    @> '{"items": [{"name": "牛肉麵", "kcal": 650}], "goals": [{"kcal": 1700}]}',
+                  'calories and goals survive the upgrade');
 \else
 select pg_temp.ok(public.app_notification_prefs()->'memo' = 'false' and public.app_notification_prefs()->'pet' = 'true',
                   'notification settings survive the upgrade and the cat is on by default');
-select pg_temp.ok(public.app_pet()->'pet' = 'null', 'the cat can be adopted after the upgrade');
+select pg_temp.ok(public.app_pet()->'pet' = 'null' and public.app_pets()->'dog'->'pet' = 'null', 'the cat and the dog can be adopted after the upgrade');
 \endif
 -- 清單還是有在擋：不認得的種類存不進去
 select pg_temp.ok(pg_temp.error_of($$insert into public.comforts (couple_id, receiver_id, kind) values

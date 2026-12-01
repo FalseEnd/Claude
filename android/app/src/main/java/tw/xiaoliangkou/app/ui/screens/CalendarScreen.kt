@@ -118,6 +118,7 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
     }.groupBy({ it.first }, { it.second })
     val journal = remember(s.dayEntries) { journalMarks(s.dayEntries) }
     LoadJournal(s, vm, month)
+    LoadCalories(s, vm, month)
     // 從通知、存好的約會指定了日期（已經在日曆上也一樣）：跳到那一天
     LaunchedEffect(jumpTo, jumpId) {
         val d = jumpTo ?: return@LaunchedEffect
@@ -153,7 +154,7 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
                                 d, Modifier.weight(1f), inMonth = d.month == month.month, today = d == today, selected = d == selected,
                                 phase = phase, event = eventsByDay[d] != null, ann = annByDay[d] != null,
                                 milestone = s.togetherSince?.let { Dates.isMilestone(Dates.daysTogether(it, d)) } == true,
-                                journal = journal[d],
+                                journal = journal[d], calorie = calorieMark(s, d),
                             ) { selected = d; if (d.month != month.month) month = YearMonth.from(d) }
                         }
                     }
@@ -162,6 +163,7 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
             }
         }
         item { DayPanel(s, vm, selected, eventsByDay[selected].orEmpty(), annByDay[selected].orEmpty().map { it.title to it.kind }, showCycle, sheet) }
+        item { CalorieCard(s, vm, selected, sheet) }
         item { DayJournal(s, vm, selected, sheet) }
         val upcoming = s.events.filter { !it.localDate.isBefore(today) && it.status != "cancelled" }.sortedBy { it.start }
         item { SectionTitle("接下來的約會", trailing = "${upcoming.size} 個") }
@@ -173,7 +175,8 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
 @Composable
 private fun DayCell(
     d: LocalDate, modifier: Modifier, inMonth: Boolean, today: Boolean, selected: Boolean,
-    phase: Cycle.DayInfo?, event: Boolean, ann: Boolean, milestone: Boolean, journal: JournalMark?, onClick: () -> Unit,
+    phase: Cycle.DayInfo?, event: Boolean, ann: Boolean, milestone: Boolean, journal: JournalMark?, calorie: Pair<Float, Boolean>? = null,
+    onClick: () -> Unit,
 ) {
     val c = Cute.colors
     val bg = when {
@@ -202,6 +205,7 @@ private fun DayCell(
             Cycle.Phase.OVULATION -> "排卵日"
             else -> null
         },
+        calorie?.let { (r, over) -> if (over) "吃超過目標" else "吃了目標的 ${(r * 100).toInt()}%" },
     ).joinToString("、")
     Column(
         modifier.aspectRatio(0.92f).clip(RoundedCornerShape(14.dp)).background(bg)
@@ -226,6 +230,16 @@ private fun DayCell(
                 null -> Unit
             }
         }
+        // 卡路里：吃了目標的幾成（超過是紅色）
+        if (calorie != null) {
+            val track = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = .35f) else MaterialTheme.colorScheme.surfaceVariant
+            Box(Modifier.padding(top = 2.dp).fillMaxWidth(0.62f).height(3.dp).clip(RoundedCornerShape(50)).background(track).clearAndSetSemantics {}) {
+                Box(
+                    Modifier.fillMaxWidth(calorie.first.coerceIn(0.08f, 1f)).fillMaxHeight().clip(RoundedCornerShape(50))
+                        .background(if (calorie.second) c.bad else if (selected) MaterialTheme.colorScheme.onPrimary else c.mint),
+                )
+            }
+        }
     }
 }
 
@@ -240,6 +254,7 @@ private fun Legend(cycle: Boolean) {
         LegendItem("里程碑") { Box(Modifier.size(6.dp).clip(CircleShape).background(c.butter)) }
         LegendItem("生活紀錄") { Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondary)) }
         LegendItem("有照片") { Icon(Icons.Rounded.PhotoCamera, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(12.dp)) }
+        LegendItem("卡路里") { Box(Modifier.size(14.dp, 3.dp).clip(RoundedCornerShape(50)).background(c.mint)) }
         if (cycle) {
             LegendItem("經期") { Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(c.periodSoft)) }
             LegendItem("預測經期") { Box(Modifier.size(12.dp).border(1.5.dp, c.period, RoundedCornerShape(4.dp))) }

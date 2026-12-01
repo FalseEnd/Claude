@@ -151,6 +151,10 @@ sealed interface SheetSpec {
     data class NoteEdit(val id: String?) : SheetSpec
     data class DayEntryEdit(val id: String?, val date: LocalDate) : SheetSpec
     data class MemoEdit(val id: String?) : SheetSpec
+    /** 記一筆卡路里：[meal] 是先選好的那一餐 */
+    data class CalorieAdd(val date: LocalDate, val meal: String) : SheetSpec
+    /** 從 [date] 開始的每天目標 */
+    data class CalorieGoalEdit(val date: LocalDate) : SheetSpec
 }
 
 private val TABS = listOf(
@@ -349,6 +353,7 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
             composable("fortune") { FortuneScreen(s, vm, back) }
             composable("weather") { WeatherScreen(s, vm, back, open) }
             composable("pet") { PetScreen(s, vm, back, open) }
+            composable("pet/dog") { PetScreen(s, vm, back, open, tw.xiaoliangkou.app.core.Pet.Species.DOG) }
             composable("security") { SecurityScreen(vm, back) }
             composable("account") { AccountScreen(s, vm, back = back) }
             composable("permissions") { PermissionsScreen(vm, back, null) }
@@ -410,6 +415,8 @@ private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, cu
             is SheetSpec.NoteEdit -> NoteSheet(s, vm, current.id, close)
             is SheetSpec.DayEntryEdit -> DayEntrySheet(s, vm, current.id, current.date, close)
             is SheetSpec.MemoEdit -> MemoSheet(s, vm, current.id, close)
+            is SheetSpec.CalorieAdd -> tw.xiaoliangkou.app.ui.screens.CalorieAddSheet(vm, current.date, current.meal, close)
+            is SheetSpec.CalorieGoalEdit -> tw.xiaoliangkou.app.ui.screens.CalorieGoalSheet(s, vm, current.date, close)
         }
     }
 }

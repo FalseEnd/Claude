@@ -99,7 +99,7 @@ class PetScreensTest {
     )
 
     private fun state(at: Instant = afternoon, p: PetDto? = pet(at), today: PetToday = PetToday(feeds = 1, pets = 2)): AppState =
-        demo.state.value.copy(pet = PetResponse(p, today, if (p == null) emptyList() else events(at)))
+        demo.state.value.copy(pet = PetResponse(p, today, if (p == null) emptyList() else events(at)), dog = null)
 
     private fun show(at: Instant, content: @Composable () -> Unit) {
         compose.setContent {
@@ -238,7 +238,7 @@ class PetScreensTest {
         assertTrue(has("今天 ✓ 餵飯 · 陪玩 · 摸摸 2/3"))
         assertTrue(has("今天還沒有人餵麻糬"))
         assertTrue(has("去餵牠"))
-        assertTrue(has("領養一隻小貓吧"))
+        assertTrue(has("領養一隻貓咪或狗狗吧"))
         assertTrue(has("再更新一次資料庫就能養了"))
         capture("103_pet_home")
     }

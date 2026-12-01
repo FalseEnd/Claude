@@ -55,8 +55,8 @@ fun catFace(mood: Pet.Mood) = when (mood) {
 }
 
 fun catFaceFor(prop: String?): CatFace? = when (prop) {
-    "kibble", "can", "fish" -> CatFace.EATING
-    "wand", "laser", "yarn" -> CatFace.PLAYING
+    "kibble", "can", "fish", "jerky" -> CatFace.EATING
+    "wand", "laser", "yarn", "ball", "frisbee", "walk" -> CatFace.PLAYING
     "bath" -> CatFace.SAD
     "brush", "pet" -> CatFace.PURRING
     else -> null
@@ -134,7 +134,7 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
 
 internal const val MOTION_MS = 3200
 
-private fun CatFace.description() = when (this) {
+internal fun CatFace.description() = when (this) {
     CatFace.OK -> "乖乖坐著"
     CatFace.HAPPY -> "很開心"
     CatFace.HUNGRY -> "肚子餓了"
@@ -146,8 +146,8 @@ private fun CatFace.description() = when (this) {
     CatFace.PLAYING -> "開心玩耍"
 }
 
-private val INK = Color(0xFF725345)
-private val STAGE_SCALE = floatArrayOf(0.70f, 0.79f, 0.87f, 0.95f, 1f)
+internal val INK = Color(0xFF725345)
+internal val STAGE_SCALE = floatArrayOf(0.70f, 0.79f, 0.87f, 0.95f, 1f)
 
 /** 圖集只決定毛色，照顧行為仍由原本的 app 狀態驅動。 */
 private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: ImageBitmap?, blend: Float, stage: Int, face: CatFace,
@@ -221,7 +221,7 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
 }
 
 /** 小小的心情雲朵，不覆蓋手繪貓咪的五官。 */
-private fun DrawScope.moodIllustration(face: CatFace, at: Offset, r: Float, phase: Float) {
+internal fun DrawScope.moodIllustration(face: CatFace, at: Offset, r: Float, phase: Float) {
     val y = at.y + sin(phase * 2 * PI).toFloat() * r * 0.14f
     val c = Offset(at.x, y)
     val ink = INK.copy(alpha = 0.82f)
@@ -328,7 +328,7 @@ private fun DrawScope.accessories(c: Offset, r: Float, stage: Int, bodyTop: Floa
 }
 
 /** 髒髒的：身上幾塊泥巴 */
-private fun DrawScope.dirt(top: Offset, bw: Float, bh: Float, r: Float) {
+internal fun DrawScope.dirt(top: Offset, bw: Float, bh: Float, r: Float) {
     val mud = Color(0xFF9C7A5B).copy(alpha = 0.55f)
     drawOval(mud, Offset(top.x - bw * 0.38f, top.y + bh * 0.3f), Size(r * 0.3f, r * 0.18f))
     drawOval(mud, Offset(top.x + bw * 0.18f, top.y + bh * 0.55f), Size(r * 0.24f, r * 0.15f))
@@ -336,7 +336,7 @@ private fun DrawScope.dirt(top: Offset, bw: Float, bh: Float, r: Float) {
 }
 
 // Work in units of head radius so the details stay aligned across growth stages.
-private inline fun DrawScope.propAt(at: Offset, radius: Float, draw: DrawScope.() -> Unit) {
+internal inline fun DrawScope.propAt(at: Offset, radius: Float, draw: DrawScope.() -> Unit) {
     val canvas = drawContext.canvas
     canvas.save()
     try {
@@ -348,7 +348,7 @@ private inline fun DrawScope.propAt(at: Offset, radius: Float, draw: DrawScope.(
     }
 }
 
-private fun DrawScope.bowl(item: String, floor: Offset, r: Float, fast: Float) = propAt(floor, r) {
+internal fun DrawScope.bowl(item: String, floor: Offset, r: Float, fast: Float) = propAt(floor, r) {
     val rimY = -.42f
     drawOval(Color(0x30745343), Offset(-.66f, -.08f), Size(1.34f, .14f))
     if (item == "can") {
@@ -484,7 +484,7 @@ private fun DrawScope.yarn(at: Offset, r: Float, fast: Float) = propAt(at, r * .
     }
 }
 
-private fun DrawScope.bubbles(c: Offset, r: Float, fast: Float, floor: Float) {
+internal fun DrawScope.bubbles(c: Offset, r: Float, fast: Float, floor: Float) {
     // Foam gathers between the ears. Airborne bubbles fade in at the fur and out near the ceiling.
     propAt(c, r) {
         for (i in 0..6) {
@@ -510,7 +510,7 @@ private fun DrawScope.bubbles(c: Offset, r: Float, fast: Float, floor: Float) {
     }
 }
 
-private fun DrawScope.brush(at: Offset, r: Float, fast: Float) = propAt(at, r) {
+internal fun DrawScope.brush(at: Offset, r: Float, fast: Float) = propAt(at, r) {
     rotate(-24f + 7f * sin(fast * 2 * PI).toFloat(), Offset.Zero) {
         // The tips meet the coat at the origin; the handle lifts away from it.
         drawLine(Color(0xFFA57D60), Offset(.03f, -.17f), Offset(.56f, -.22f), .125f, StrokeCap.Round)
@@ -529,7 +529,7 @@ private fun DrawScope.brush(at: Offset, r: Float, fast: Float) = propAt(at, r) {
 }
 
 /** 睡覺時飄起來的 Z */
-private fun DrawScope.zzz(at: Offset, r: Float, phase: Float) {
+internal fun DrawScope.zzz(at: Offset, r: Float, phase: Float) {
     for (i in 0 until 3) {
         val p = (phase + i / 3f) % 1f
         val s = r * (0.12f + i * 0.04f)

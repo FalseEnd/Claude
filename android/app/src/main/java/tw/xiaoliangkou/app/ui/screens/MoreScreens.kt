@@ -156,7 +156,7 @@ fun MoreScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit = {}, o
                 MenuRow(Icons.Rounded.Badge, c.me, c.meSoft, "我的資料", "暱稱、生日、身高、血型…${s.partnerName} 也看得到") { open("profile") }
                 MenuRow(Icons.Rounded.FavoriteBorder, c.partner, c.partnerSoft, "${s.partnerName} 的資料與備註", "對方的資料，和只有你看得到的備註") { open("partner") }
                 MenuRow(Icons.Rounded.StickyNote2, c.peach, c.peach.copy(alpha = 0.25f), "備忘錄", "文字、照片、語音，可以放在桌面") { open("memos") }
-                MenuRow(Icons.Rounded.Pets, c.peach, c.butter.copy(alpha = 0.3f), "我們的貓咪", s.pet?.pet?.let { "${it.name}（${Pet.stageOf(it.xp).label}）等你來餵" } ?: "兩個人一起養一隻小貓") { open("pet") }
+                MenuRow(Icons.Rounded.Pets, c.peach, c.butter.copy(alpha = 0.3f), "我們的寵物", petMenuText(s)) { open("pet") }
                 MenuRow(Icons.Rounded.AutoAwesome, c.lavender, c.fertileSoft, "星座運勢與御神籤", "今天的運勢、兩人速配、抽一支籤") { open("fortune") }
                 MenuRow(Icons.Rounded.WbSunny, c.butter, c.butter.copy(alpha = 0.3f), "天氣與外出建議", "兩邊的天氣、空氣品質，提醒 ${s.partnerName} 要注意什麼") { open("weather") }
             }
@@ -286,7 +286,7 @@ fun NotificationScreen(s: AppState, vm: AppViewModel, back: () -> Unit) {
         Triple("battery_low", "對方電量低", "🔋"), Triple("guess", "猜花費", "💰"), Triple("event", "約會邀請與提醒", "📅"),
         Triple("anniversary", "紀念日與里程碑", "🎂"), Triple("cycle_care", "經期關懷提醒", "🌸"),
         Triple("diary", "對方記錄那天的生活", "📔"), Triple("memo", "新的共同備忘錄", "📝"),
-        Triple("pet", "一起養的小貓", "🐱"),
+        Triple("pet", "一起養的寵物", "🐾"),
     )
     val prefs by vm.prefs.collectAsState()
     val scope = rememberCoroutineScope()
@@ -536,7 +536,15 @@ fun AccountScreen(s: AppState, vm: AppViewModel, giphy: GiphySearcher = vm.conta
  * 跑過舊版 upgrade-v2.sql 的資料庫：schema 2 沒有手機名稱與電信，schema 3 以前沒有 GIPHY 貼圖，schema 4 以前沒有更多心情和安撫，
  * schema 5 以前沒有 0.2.6 再多的安撫，schema 6 以前沒有一起養的小貓，schema 7 以前沒有手機溫度，schema 8 以前沒有更多貓咪
  */
+/** 「我的」選單上寵物那一行：麻糬（幼貓）、柴臘（小奶狗） */
+internal fun petMenuText(s: AppState): String {
+    val pets = listOfNotNull(s.pet?.pet, s.dog?.pet)
+    if (pets.isEmpty()) return if (s.dogsReady) "兩個人一起養一隻貓、一隻狗" else "兩個人一起養一隻小貓"
+    return pets.joinToString("、") { "${it.name}（${Pet.stageOf(it.xp, it.kind).label}）" } + " 等你來餵"
+}
+
 internal fun upgradeGains(s: AppState): List<Pair<String, String>> = listOfNotNull(
+    ("養狗狗、記卡路里" to "貓和狗可以各養一隻（狗狗還能混種），日曆可以記每天吃了多少、看飲食建議").takeIf { s.newFeaturesOutdated },
     ("更多貓咪" to "再多 9 種貓可以選：虎斑、暹羅、布偶、摺耳…，養了的也能換").takeIf { s.catsOutdated },
     ("手機溫度" to "看得到對方的手機溫度，太燙的時候提醒對方").takeIf { s.tempOutdated },
     ("養小貓" to "兩個人一起養一隻小貓，每天餵牠、陪牠玩，看牠長大").takeIf { s.petOutdated },
@@ -607,7 +615,7 @@ private fun SchemaUpgradeCard(projectUrl: String?, vm: AppViewModel, gains: List
                 val st = r.state.value
                 // 現在的 upgrade-v2.sql 一次補齊：還缺最新的（一起養的小貓、更多心情和安撫）就是還沒跑成功
                 vm.toast(
-                    if (st.schemaOutdated || (minor && (st.moodsOutdated || st.petOutdated || st.tempOutdated || st.catsOutdated))) "還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次"
+                    if (st.schemaOutdated || (minor && (st.moodsOutdated || st.petOutdated || st.tempOutdated || st.catsOutdated || st.newFeaturesOutdated))) "還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次"
                     else if (minor) "資料庫更新好了，${gains.joinToString("、") { it.first }}都有了"
                     else "資料庫更新好了，新功能都可以用了",
                 )
@@ -659,6 +667,12 @@ fun DemoConsole(s: AppState, vm: AppViewModel, back: () -> Unit) {
                 Text("小貓", style = MaterialTheme.typography.titleMedium)
                 ButtonRow(maxPerRow = 2) {
                     listOf("petFeed" to "${s.partnerName} 餵貓", "petHungry" to "過一天沒人餵", "petReset" to "重新領養").forEach { (k, l) ->
+                        SoftButton(l, small = true) { demo?.demoAction(k); vm.toast(l) }
+                    }
+                }
+                Text("狗狗", style = MaterialTheme.typography.titleMedium)
+                ButtonRow(maxPerRow = 2) {
+                    listOf("dogFeed" to "${s.partnerName} 餵狗", "dogHungry" to "過一天沒人餵", "dogReset" to "重新領養").forEach { (k, l) ->
                         SoftButton(l, small = true) { demo?.demoAction(k); vm.toast(l) }
                     }
                 }

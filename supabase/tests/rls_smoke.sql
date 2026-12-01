@@ -805,6 +805,119 @@ select test.ok(public.app_job_pet('2030-11-01', true) = 0, 'no reminder when the
 select test.ok(not (public.app_pet()->'pet' ? 'remindedOn'), 'reminded_on stays in the database');
 set local role authenticated;
 
+-- ---------------------------------------------------------------- 狗狗（20261130000013）：貓和狗各一隻，狗狗可以混種
+select test.ok(public.app_pet('{"species": "dog"}')->'pet' = 'null' and public.app_pets()->'cat'->'pet'->>'name' = '大橘'
+               and public.app_pets()->'dog'->'pet' = 'null' and public.app_pet()->>'species' = 'cat',
+               'no dog yet, the cat is still there (old apps get the cat)');
+select test.ok(test.error_of($$select public.app_adopt_pet('{"species": "dog", "coat": "orange"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_adopt_pet('{"species": "dog", "coat": "shiba", "coat2": "shiba"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_adopt_pet('{"species": "dog", "coat": "shiba", "coat2": "calico"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_adopt_pet('{"species": "cat", "coat": "orange", "coat2": "gray"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_adopt_pet('{"species": "bird"}')$$) like 'P0001: invalid_input%',
+               'dogs need dog breeds, a mix needs two different breeds, cats are not mixed');
+select public.app_adopt_pet('{"species": "dog", "name": "柴臘", "coat": "shiba", "coat2": "dachshund"}') as dog \gset
+select test.ok((:'dog'::jsonb)->'pet' @> '{"species": "dog", "name": "柴臘", "coat": "shiba", "coat2": "dachshund", "xp": 0}'
+               and (:'dog'::jsonb)->'events'->0->>'item' = 'shiba+dachshund' and (:'dog'::jsonb)->>'species' = 'dog'
+               and (select count(*) from public.pets) = 2, 'a shiba x dachshund mix is adopted next to the cat');
+select test.ok(test.outbox_titled(test.id('yu'), '阿哲 領養了一隻小狗 🐶') = 1
+               and test.outbox_data(test.id('yu'), '阿哲 領養了一隻小狗 🐶')->>'species' = 'dog', 'the partner is told about the puppy');
+select test.ok(test.error_of($$select public.app_adopt_pet('{"species": "dog", "coat": "corgi"}')$$) like 'P0001: pet_exists%', 'one dog per couple');
+select test.ok(public.app_pet()->'pet'->>'name' = '大橘' and jsonb_array_length(public.app_pet('{"species": "dog"}')->'events') = 1
+               and public.app_pet()->'events'->0->>'species' = 'cat', 'the cat and the dog have their own records');
+select test.ok(test.error_of($$select public.app_pet_action('{"species": "dog", "action": "feed", "item": "fish"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_pet_action('{"species": "dog", "action": "play", "item": "laser"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_pet_action('{"action": "play", "item": "frisbee"}')$$) like 'P0001: invalid_input%',
+               'dogs and cats have their own food and toys');
+reset role;
+update public.pets set fullness = 50, happiness = 20 where species = 'dog';
+set local role authenticated;
+select test.outbox(test.id('yu'), 'pet') as yu_pet_before \gset
+-- 小貓今天已經吃了 3 條小魚乾，狗狗的肉乾另外算
+select public.app_pet_action('{"species": "dog", "action": "feed", "item": "jerky"}');
+select public.app_pet_action('{"species": "dog", "action": "feed", "item": "jerky"}');
+select public.app_pet_action('{"species": "dog", "action": "feed", "item": "jerky"}') as jerky \gset
+select test.ok((:'jerky'::jsonb)->'today' = '{"feeds": 3, "plays": 0, "pets": 0, "treats": 3}'
+               and ((:'jerky'::jsonb)->'pet'->>'fullness')::float = 80 and ((:'jerky'::jsonb)->'pet'->>'xp')::int = 12
+               and public.app_pet()->'today'->>'treats' = '3', 'the dog''s treats are counted apart from the cat''s');
+select test.ok(test.error_of($$select public.app_pet_action('{"species": "dog", "action": "feed", "item": "jerky"}')$$) like 'P0001: pet_treats%',
+               'three pieces of jerky a day');
+select test.ok(((public.app_pet_action('{"species": "dog", "action": "play", "item": "walk"}'))->'result'->>'xp')::int = 8,
+               'walking a bored dog gives growth');
+select test.ok(test.outbox(test.id('yu'), 'pet') = :yu_pet_before, 'jerky and walks do not notify the partner');
+reset role;
+update public.pets set xp = 99 where species = 'dog';
+set local role authenticated;
+select public.app_pet_action('{"species": "dog", "action": "pet"}') as puppy \gset
+select test.ok((:'puppy'::jsonb)->'result'->>'grewTo' = '幼犬' and test.outbox_titled(test.id('yu'), '柴臘 長大了！🎉') = 1,
+               'puppies grow into 幼犬');
+select public.app_update_pet('{"species": "dog", "coat2": "corgi"}') as remixed \gset
+select test.ok((:'remixed'::jsonb)->'pet' @> '{"coat": "shiba", "coat2": "corgi"}' and (:'remixed'::jsonb)->'events'->0->>'item' = 'shiba+corgi',
+               'the mix can change');
+select public.app_update_pet('{"species": "dog", "coat2": null}') as purebred \gset
+select test.ok((:'purebred'::jsonb)->'pet' @> '{"coat": "shiba", "coat2": null}' and (:'purebred'::jsonb)->'events'->0->>'item' = 'shiba',
+               'the dog can become purebred');
+select public.app_update_pet('{"species": "dog", "coat": "beagle", "coat2": "husky", "name": "阿柴"}') as beagle \gset
+select test.ok((:'beagle'::jsonb)->'pet' @> '{"coat": "beagle", "coat2": "husky", "name": "阿柴"}', 'or another mix with a new name');
+select test.ok(test.error_of($$select public.app_update_pet('{"species": "dog", "coat2": "beagle"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_update_pet('{"coat2": "gray"}')$$) like 'P0001: invalid_input%'
+               and public.app_pet()->'pet' @> '{"name": "大橘", "coat": "siamese", "coat2": null}', 'the cat is untouched');
+select test.ok(public.app_rename_pet('{"species": "dog", "name": "柴柴"}')->'pet'->>'name' = '柴柴'
+               and public.app_pet()->'pet'->>'name' = '大橘', 'renaming the dog leaves the cat alone');
+reset role;
+update public.pets set fullness = 30, reminded_on = null;
+select test.ok(public.app_job_pet('2030-11-02') = 2 and test.outbox_titled(test.id('yu'), '大橘 肚子餓了 🥺') = 3
+               and test.outbox_titled(test.id('yu'), '柴柴 肚子餓了 🥺') = 1, 'the cat and the dog are each reminded');
+update public.pets set fullness = 50;
+set local role authenticated;
+
+-- ---------------------------------------------------------------- 卡路里（20261130000014）
+select (now() at time zone 'Asia/Taipei')::date as cal_today, (now() at time zone 'Asia/Taipei')::date - 1 as cal_yesterday \gset
+select test.ok(public.app_calories(jsonb_build_object('from', :'cal_yesterday', 'to', :'cal_today')) = '{"items": [], "goals": []}',
+               'nothing logged yet');
+select public.app_add_calorie(jsonb_build_object('day', :'cal_today', 'meal', 'breakfast', 'name', ' 蛋餅 ', 'kcal', 300)) as egg \gset
+select test.ok((:'egg'::jsonb) @> jsonb_build_object('name', '蛋餅', 'kcal', 300, 'meal', 'breakfast', 'day', :'cal_today',
+                                                     'userId', test.id('zhe')), 'log what I ate');
+select test.ok(test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "brunch", "name": "鬆餅", "kcal": 400}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%'
+               and test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "lunch", "name": "水", "kcal": 0}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%'
+               and test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "lunch", "name": "大胃王", "kcal": 6000}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%'
+               and test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "lunch", "name": " ", "kcal": 100}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%'
+               and test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "lunch", "name": "%s", "kcal": 100}')$$, to_json(:'cal_today'::text), repeat('飯', 31))) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_add_calorie('{"day": "2001-01-01", "meal": "lunch", "name": "古早味", "kcal": 100}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_add_calorie('{"day": "昨天", "meal": "lunch", "name": "飯", "kcal": 100}')$$) like 'P0001: invalid_input%'
+               and test.error_of(format($$select public.app_add_calorie('{"day": %s, "meal": "lunch", "name": "飯", "kcal": "很多"}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%',
+               'unknown meals, odd calories, long names and far away days are rejected');
+select public.app_set_calorie_goal(jsonb_build_object('day', :'cal_yesterday', 'kcal', 1800)) as goal \gset
+select test.ok((:'goal'::jsonb)->'goals' = jsonb_build_array(jsonb_build_object('userId', test.id('zhe'), 'fromDay', :'cal_yesterday', 'kcal', 1800)),
+               'a goal counts from that day on');
+select test.ok(public.app_set_calorie_goal(jsonb_build_object('day', :'cal_yesterday', 'kcal', 1600))->'goals'->0->>'kcal' = '1600',
+               'setting the same day again replaces it');
+select test.ok(test.error_of(format($$select public.app_set_calorie_goal('{"day": %s, "kcal": 500}')$$, to_json(:'cal_today'::text))) like 'P0001: invalid_input%',
+               'goals are 800-5000 kcal');
+select test.ok(test.changed(test.id('yu'), 'calorie_items') = 1 and test.changed(test.id('yu'), 'calorie_goals') = 2,
+               'the partner''s calendar updates in real time');
+select test.ok(test.error_of($$update public.calorie_items set kcal = 1$$) like '42501:%'
+               and test.error_of($$select * from public.calorie_goals$$) like '42501:%'
+               and test.error_of($$insert into public.calorie_items (user_id, day, meal, name, kcal) values (auth.uid(), current_date, 'lunch', '偷偷', 1)$$) like '42501:%',
+               'clients go through the RPCs');
+select test.login(test.id('yu'));
+select public.app_add_calorie(jsonb_build_object('day', :'cal_today', 'meal', 'lunch', 'name', '雞腿便當', 'kcal', 750)) as bento \gset
+select public.app_add_calorie(jsonb_build_object('day', :'cal_today', 'meal', 'snack', 'name', '珍奶', 'kcal', 600)) as boba \gset
+select public.app_calories(jsonb_build_object('from', :'cal_yesterday', 'to', :'cal_today')) as both_cal \gset
+select test.ok(jsonb_array_length((:'both_cal'::jsonb)->'items') = 3 and jsonb_array_length((:'both_cal'::jsonb)->'goals') = 1
+               and (:'both_cal'::jsonb)->'items'->0->>'name' = '蛋餅', 'we see each other''s logs and goals');
+select test.ok(test.error_of(format($$select public.app_delete_calorie('{"id": %s}')$$, (:'egg'::jsonb)->>'id')) like 'P0001: not_found%',
+               'only my own logs can be deleted');
+select test.ok(public.app_delete_calorie(jsonb_build_object('id', (:'boba'::jsonb)->'id')) = '{"ok": true}', 'delete my own log');
+select test.ok(jsonb_array_length(public.app_calories(jsonb_build_object('from', :'cal_today', 'to', :'cal_today'))->'items') = 2,
+               'the deleted log is gone');
+select test.ok(test.error_of($$select public.app_calories('{"from": "2026-01-01", "to": "2026-12-31"}')$$) like 'P0001: invalid_input%'
+               and test.error_of($$select public.app_calories('{"from": "2026-02-01", "to": "2026-01-01"}')$$) like 'P0001: invalid_input%',
+               'at most two months at a time');
+select test.login(test.id('mia'));
+select test.ok(public.app_calories(jsonb_build_object('from', :'cal_yesterday', 'to', :'cal_today')) = '{"items": [], "goals": []}',
+               'outsiders cannot see our logs');
+select test.login(test.id('zhe'));
+
 -- ---------------------------------------------------------------- 即時事件與通知補送
 select test.ok((select count(*) from public.realtime_events where kind = 'changed' and table_name = 'expenses' and by_user = test.id('zhe')) > 0,
                'a data change creates changed events for me');
@@ -856,6 +969,8 @@ select test.ok((select count(*) from storage.objects where bucket_id = 'media') 
 select test.ok(public.app_notes() = '[]', 'notes about the former partner are hidden');
 select test.ok((select count(*) from public.pets) = 0 and test.error_of($$select public.app_pet()$$) like 'P0001: not_paired%',
                'the cat stays with the couple after unpairing');
+select test.ok(public.app_calories(jsonb_build_object('from', :'cal_yesterday', 'to', :'cal_today'))->'items'
+                 = jsonb_build_array(:'egg'::jsonb), 'the former partner''s calories are no longer visible, mine stay');
 select test.ok(test.error_of($$select public.app_save_day_entry('{"day": "2026-10-20", "body": "一個人"}')$$) like 'P0001: not_paired%',
                'diary entries need a partner');
 select test.ok((public.app_save_memo('{"title": "一個人的清單", "shared": true}'))->>'shared' = 'false', 'memos are private while unpaired');

@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -50,6 +52,8 @@ class RemoteRepository(
 
     /** 最近一次換月載入的日曆區間：有變動時跟預設區間（跟著今天走）一起重新載入 */
     @Volatile private var browsing: Pair<LocalDate, LocalDate>? = null
+    /** 最近一次載入卡路里的區間：有變動時重新載入這段 */
+    @Volatile private var calorieRange: Pair<LocalDate, LocalDate>? = null
 
     /** 正在跑 [refreshAll]（裡面會檢查資料庫版本，不用另外再檢查） */
     private val refreshing = AtomicInteger(0)
@@ -108,6 +112,7 @@ class RemoteRepository(
         "day_entries" -> listOf(::loadCurrentDays)
         "memos" -> listOf(::loadMemos)
         "pets" -> listOf(::loadPet)
+        "calorie_items", "calorie_goals" -> listOf(::loadCurrentCalories)
         else -> emptyList()
     }
 
@@ -120,6 +125,9 @@ class RemoteRepository(
                 mySharing = me.mySharing, partnerSharing = me.partnerSharing, partnerOnline = me.partnerOnline,
                 // 換了配對：以前配對的生活紀錄不能再顯示（重新載入時只會換掉載入的那幾個月）
                 dayEntries = if (it.couple?.id == me.couple?.id) it.dayEntries else emptyList(),
+                // 卡路里也是：只留自己的
+                calorieItems = if (it.couple?.id == me.couple?.id) it.calorieItems else it.calorieItems.filter { c -> c.userId == me.user.id },
+                calorieGoals = if (it.couple?.id == me.couple?.id) it.calorieGoals else it.calorieGoals.filter { c -> c.userId == me.user.id },
             )
         }
     }
@@ -156,13 +164,84 @@ class RemoteRepository(
         }
         _state.update { it.copy(memos = m, memosLoaded = true) }
     }
-    /** 一起養的小貓：沒配對沒有；資料庫還沒有（schema 7 以前）就不問了 */
+    /** 一起養的小貓和狗狗：沒配對沒有；資料庫還沒有（schema 7 以前）就不問了；還沒有狗狗（schema 10 以前）只問小貓 */
     private suspend fun loadPet() {
         val st = _state.value
-        if (st.couple == null) { _state.update { it.copy(pet = null) }; return }
+        if (st.couple == null) { _state.update { it.copy(pet = null, dog = null) }; return }
         if (!st.petReady) return
+        if (st.dogsReady) {
+            val both = try {
+                newer { pet { api.pets() } }
+            } catch (e: AppException) {
+                if (e.code != Errors.NEW_OUTDATED_CODE) throw e
+                null
+            }
+            if (both != null) {
+                _state.update { it.copy(pet = both.cat.copy(result = null), dog = both.dog.copy(result = null)) }
+                return
+            }
+        }
         val p = pet { api.pet() }
-        _state.update { it.copy(pet = p.copy(result = null)) }
+        _state.update { it.copy(pet = p.copy(result = null), dog = null) }
+    }
+
+    /** 狗狗和卡路里的 RPC：資料庫還沒有（找不到函式）就記下 schema 還沒到 10，畫面上提醒再跑一次 upgrade-v2.sql */
+    private suspend fun <T> newer(block: suspend () -> T): T = try {
+        apiCall { block() }
+    } catch (e: AppException) {
+        if (e.code == Errors.NEW_OUTDATED_CODE) _state.update { it.copy(dbSchema = (it.dbSchema ?: DOGS_SCHEMA).coerceAtMost(DOGS_SCHEMA - 1)) }
+        throw e
+    }
+
+    private suspend fun loadCurrentCalories() { calorieRange?.let { (from, to) -> loadCalories(from, to) } }
+
+    /** 載入 [from]～[to] 兩個人記的卡路里，取代 state 裡這段期間的；目標整個換掉 */
+    override suspend fun loadCalories(from: LocalDate, to: LocalDate) {
+        if (to.isBefore(from)) return
+        calorieRange = from to to
+        if (!_state.value.caloriesReady) return
+        val r = newer { api.calories(from.toString(), to.toString()) }
+        val a = from.toString()
+        val b = to.toString()
+        _state.update { st ->
+            st.copy(calorieItems = st.calorieItems.filterNot { it.day in a..b } + r.items, calorieGoals = r.goals)
+        }
+    }
+
+    private fun checkCalories() {
+        val st = _state.value
+        if (st.schemaOutdated) throw AppException(Errors.SCHEMA_OUTDATED, Errors.SCHEMA_OUTDATED_CODE)
+        if (!st.caloriesReady) throw AppException(Errors.NEW_OUTDATED, Errors.NEW_OUTDATED_CODE)
+    }
+
+    override suspend fun addCalorie(day: LocalDate, meal: String, name: String, kcal: Int) {
+        Limits.calorie(meal, name, kcal)
+        checkCalories()
+        val row = newer {
+            api.addCalorie(buildJsonObject { put("day", day.toString()); put("meal", meal); put("name", name.trim()); put("kcal", kcal) })
+        }
+        _state.update { st -> st.copy(calorieItems = st.calorieItems.filterNot { it.id == row.id } + row) }
+    }
+
+    override suspend fun deleteCalorie(id: Long) {
+        checkCalories()
+        try {
+            newer { api.deleteCalorie(id) }
+        } catch (e: AppException) {
+            if (e.code != "not_found") throw e
+        }
+        _state.update { st -> st.copy(calorieItems = st.calorieItems.filterNot { it.id == id }) }
+    }
+
+    override suspend fun setCalorieGoal(day: LocalDate, kcal: Int?) {
+        Limits.calorieGoal(kcal)
+        checkCalories()
+        val r = newer {
+            api.setCalorieGoal(buildJsonObject { put("day", day.toString()); if (kcal == null) put("kcal", JsonNull) else put("kcal", kcal) })
+        }
+        // 回傳的只有自己的目標：對方的留著
+        val me = _state.value.myId
+        _state.update { st -> st.copy(calorieGoals = st.calorieGoals.filter { it.userId != me } + r.goals) }
     }
     private suspend fun loadCurrentDays() { dayWindows(defaultDayRange(), browsing).forEach { (from, to) -> loadDays(from, to) } }
 
@@ -214,15 +293,18 @@ class RemoteRepository(
     fun recheckSchema() {
         val st = _state.value
         val behind = st.schemaOutdated || st.deviceInfoOutdated || st.stickersOutdated || st.moodsOutdated || st.petOutdated || st.tempOutdated ||
-            st.catsOutdated
+            st.catsOutdated || st.newFeaturesOutdated
         if (!behind || refreshing.get() > 0 || !rechecking.compareAndSet(false, true)) return
         scope.launch {
             try {
                 checkSchema()
                 // 剛跑完 upgrade-v2.sql：新功能的資料重新載入（只差手機名稱、電信、貼圖、新的心情的話不用，對方下次回報就有）
                 if (st.schemaOutdated && !_state.value.schemaOutdated) refreshAll()
-                // 剛多了小貓：載入
-                else if (st.petOutdated && _state.value.petReady) loadPet()
+                // 剛多了小貓、狗狗、卡路里：載入
+                else if ((st.petOutdated || st.newFeaturesOutdated) && _state.value.petReady) {
+                    loadPet()
+                    if (_state.value.caloriesReady) loadCurrentCalories()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -242,7 +324,7 @@ class RemoteRepository(
             coroutineScope {
                 listOf(::loadPartnerStatus, ::loadPlaces, ::loadExpenses, ::loadMoods, ::loadComforts, ::loadAnniversaries,
                     ::loadEvents, ::loadCycle, ::loadHistory, ::loadPrefs, ::checkSchema, ::loadNotes, ::loadCurrentDays, ::loadMemos,
-                    ::loadPet)
+                    ::loadPet, ::loadCurrentCalories)
                     .map { async { runCatching { it() } } }.awaitAll()
             }
         } finally {
@@ -627,12 +709,22 @@ class RemoteRepository(
         throw e
     }
 
-    private fun checkPet() {
+    private fun checkPet(species: Pet.Species = Pet.Species.CAT) {
         val st = _state.value
         if (st.schemaOutdated) throw AppException(Errors.SCHEMA_OUTDATED, Errors.SCHEMA_OUTDATED_CODE)
         if (!st.petReady) throw AppException(Errors.PET_OUTDATED, Errors.PET_OUTDATED_CODE)
+        // 舊的資料庫不認得 species，會當成小貓：狗狗一定要先擋下來
+        if (species == Pet.Species.DOG && (!st.dogsReady || st.dbSchema == null)) throw AppException(Errors.NEW_OUTDATED, Errors.NEW_OUTDATED_CODE)
         if (st.couple == null) throw AppException(Errors.DB_MESSAGES.getValue("not_paired"), "not_paired")
     }
+
+    /** 這隻的回傳放回 state（小貓放 pet、狗狗放 dog） */
+    private fun putPet(species: Pet.Species, r: PetResponse) = _state.update {
+        if (species == Pet.Species.DOG) it.copy(dog = r.copy(result = null)) else it.copy(pet = r.copy(result = null))
+    }
+
+    /** 送給資料庫的 species：小貓不送（舊的資料庫也看得懂） */
+    private fun JsonObjectBuilder.species(species: Pet.Species) { if (species == Pet.Species.DOG) put("species", species.key) }
 
     /** 0.3.1 多的品種：資料庫還存不了就先擋下來 */
     private fun checkCoat(coat: String) {
@@ -646,45 +738,60 @@ class RemoteRepository(
         return AppException(Errors.CATS_OUTDATED, Errors.CATS_OUTDATED_CODE, e.status)
     }
 
-    override suspend fun adoptPet(name: String, coat: String) {
+    override suspend fun adoptPet(name: String, coat: String, species: Pet.Species, coat2: String?) {
         val n = Pet.cleanName(name) ?: throw AppException(PET_NAME, "invalid_input")
-        checkPet()
-        checkCoat(coat)
+        checkPet(species)
+        val dog = species == Pet.Species.DOG
+        if (dog && !Pet.validBreed(coat, coat2)) throw AppException("混種要選兩種不一樣的品種", "invalid_input")
+        if (!dog) checkCoat(coat)
         val r = try {
-            pet { api.adoptPet(buildJsonObject { put("name", n); put("coat", coat) }) }
+            pet {
+                api.adoptPet(buildJsonObject {
+                    species(species); put("name", n); put("coat", coat)
+                    if (dog && coat2 != null) put("coat2", coat2)
+                })
+            }
         } catch (e: AppException) {
             // 對方剛好也領養了：顯示對方領養的那隻
             if (e.code == "pet_exists") reloadQuietly(::loadPet)
-            throw catsBehind(e, coat)
+            throw if (dog) e else catsBehind(e, coat)
         }
-        _state.update { it.copy(pet = r.copy(result = null)) }
+        putPet(species, r)
     }
 
-    override suspend fun editPet(name: String, coat: String) {
+    override suspend fun editPet(name: String, coat: String, species: Pet.Species, coat2: String?) {
         val n = Pet.cleanName(name) ?: throw AppException(PET_NAME, "invalid_input")
-        checkPet()
-        val same = coat == _state.value.pet?.pet?.coat
-        if (!same) checkCoat(coat)
+        checkPet(species)
+        val dog = species == Pet.Species.DOG
+        val cur = _state.value.petOf(species)?.pet
+        val same = coat == cur?.coat && (!dog || coat2 == cur.coat2)
+        if (dog && !Pet.validBreed(coat, coat2)) throw AppException("混種要選兩種不一樣的品種", "invalid_input")
+        if (!same && !dog) checkCoat(coat)
         val r = try {
-            // 只改名字：schema 7 就有的 app_rename_pet；換品種要 schema 9 的 app_update_pet
-            if (same) pet { api.renamePet(buildJsonObject { put("name", n) }) }
-            else pet { api.updatePet(buildJsonObject { put("name", n); put("coat", coat) }) }
+            // 只改名字：schema 7 就有的 app_rename_pet；換品種要 schema 9 的 app_update_pet（狗狗的 coat2 給 null 是換回純種）
+            if (same) pet { api.renamePet(buildJsonObject { species(species); put("name", n) }) }
+            else pet {
+                api.updatePet(buildJsonObject {
+                    species(species); put("name", n); put("coat", coat)
+                    if (dog) { if (coat2 == null) put("coat2", JsonNull) else put("coat2", coat2) }
+                })
+            }
         } catch (e: AppException) {
-            throw catsBehind(e, coat)
+            throw if (dog) e else catsBehind(e, coat)
         }
-        _state.update { it.copy(pet = r.copy(result = null)) }
+        putPet(species, r)
     }
 
-    override suspend fun petAction(action: String, item: String?): PetResult {
-        checkPet()
+    override suspend fun petAction(action: String, item: String?, species: Pet.Species): PetResult {
+        checkPet(species)
         val r = try {
-            pet { api.petAction(buildJsonObject { put("action", action); if (item != null) put("item", item) }) }
+            pet { api.petAction(buildJsonObject { species(species); put("action", action); if (item != null) put("item", item) }) }
         } catch (e: AppException) {
             // 吃不下、太乾淨這些：可能是對方剛照顧過，畫面上的還是舊的
             if (e.code?.startsWith("pet_") == true) reloadQuietly(::loadPet)
             throw e
         }
-        _state.update { it.copy(pet = r.copy(result = null)) }
+        putPet(species, r)
         return r.result ?: PetResult()
     }
 
@@ -736,6 +843,10 @@ class RemoteRepository(
         const val TEMP_SCHEMA = 8
         /** 有 0.3.1 多的貓咪品種（和換品種）的資料庫版本 */
         const val CATS_SCHEMA = Pet.MORE_COATS
+        /** 有狗狗（貓狗各一隻、混種）的資料庫版本 */
+        const val DOGS_SCHEMA = 10
+        /** 有日曆卡路里的資料庫版本 */
+        const val CALORIES_SCHEMA = 10
         const val PET_NAME = "名字要 1～${Pet.NAME_MAX} 個字"
 
         const val STICKERS_OUTDATED_CODE = "stickers_outdated"
@@ -774,7 +885,8 @@ class RemoteRepository(
             // 對方心情不好（「要不要安撫一下？」）：直接打開安撫
             "mood" -> if (Catalog.mood(textIn(data, "mood"))?.needsComfort == true) "comfort" else "home"
             "memo" -> "memos"
-            "pet" -> "pet"
+            // 狗狗的通知打開狗狗那頁
+            "pet" -> if (textIn(data, "species") == "dog") "pet/dog" else "pet"
             "cycle_care" -> "cycle"
             "battery_low" -> "home"
             "sharing_changed", "pairing" -> "privacy"

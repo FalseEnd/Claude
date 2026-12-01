@@ -150,6 +150,18 @@ private class LittleIllustration(private val c: AndroidCanvas) {
             "☕", "🍵", "🥤", "🧋", "🥛", "🍼", "drink", "cafe" -> drink(s)
             "🍜", "🍲", "🍚", "🍱", "🥣", "🍽", "food", "meal" -> bowl(s)
             "🥫", "can" -> can()
+            // 日曆的卡路里、狗狗的玩具
+            "🍳" -> friedEgg()
+            "🥬", "🥗", "veg" -> leaf(s == "🥗")
+            "🍎", "🍐", "🍌", "fruit" -> fruit(s)
+            "🍪", "🧇", "🥞", "🥯", "🥖", "🥪", "🍔", "🍕", "🍘", "bread" -> bread(s)
+            "🍙", "🍝", "🍛", "🍣", "🍢", "🍠", "🥔", "🧈", "🥜", "🥄" -> bowl("🍱")
+            "🍮", "🍨", "🍫" -> cake("🍰")
+            "🍺" -> drink("🥤")
+            "🍖", "jerky" -> meat()
+            "🎾", "ball" -> tennis()
+            "🥏" -> frisbee()
+            "🦮" -> paws()
             "🍰", "🎂", "🍓", "🥚", "🍗", "🥟", "dessert" -> cake(s)
             "🎁", "gift", "📦" -> gift()
             "💐", "🌸", "🌹", "🍃", "🍁", "flower" -> flower(s)
@@ -462,6 +474,60 @@ private class LittleIllustration(private val c: AndroidCanvas) {
         shadow()
         if (s == "🔍") { oval(13f, 14f, 52f, 52f, blue, true); oval(21f, 22f, 36f, 36f, paper); line(60f, 61f, 83f, 84f, ink, 14f); line(60f, 61f, 83f, 84f, peach, 8f); heart(29f, 29f, 20f, pink, false) }
         else { path(butter) { moveTo(19f, 66f); lineTo(68f, 17f); lineTo(84f, 33f); lineTo(35f, 82f); close() }; path(pink) { moveTo(68f, 17f); lineTo(75f, 10f); quadTo(90f, 12f, 91f, 26f); lineTo(84f, 33f); close() }; path(cream) { moveTo(19f, 66f); lineTo(12f, 89f); lineTo(35f, 82f); close() }; line(16f, 79f, 12f, 89f, ink, 4f); line(29f, 65f, 70f, 25f, paper, 3f) }
+    }
+
+    private fun friedEgg() {
+        shadow()
+        path(paper) { moveTo(22f, 52f); cubicTo(14f, 30f, 38f, 18f, 54f, 24f); cubicTo(78f, 22f, 90f, 44f, 80f, 62f); cubicTo(72f, 82f, 40f, 84f, 28f, 72f); cubicTo(20f, 66f, 22f, 60f, 22f, 52f); close() }
+        oval(38f, 38f, 26f, 24f, butter, true); oval(43f, 42f, 7f, 5f, paper)
+    }
+
+    private fun leaf(salad: Boolean) {
+        shadow()
+        if (salad) { path(cream) { moveTo(16f, 50f); lineTo(84f, 50f); quadTo(80f, 84f, 50f, 84f); quadTo(20f, 84f, 16f, 50f); close() } }
+        path(mint) { moveTo(50f, if (salad) 52f else 84f); cubicTo(20f, 70f, 18f, 30f, 46f, 14f); cubicTo(78f, 26f, 80f, 66f, 50f, if (salad) 52f else 84f); close() }
+        line(50f, if (salad) 50f else 82f, 47f, 24f, ink, 2.6f); line(48f, 46f, 34f, 36f, ink, 2f); line(49f, 58f, 64f, 44f, ink, 2f)
+        if (salad) { oval(26f, 40f, 14f, 14f, rose, true); oval(62f, 42f, 12f, 12f, butter, true) }
+    }
+
+    private fun fruit(s: String) {
+        shadow()
+        when (s) {
+            "🍌" -> { path(butter) { moveTo(20f, 40f); cubicTo(26f, 78f, 70f, 84f, 84f, 56f); cubicTo(66f, 70f, 36f, 64f, 28f, 36f); close() }; line(22f, 38f, 26f, 30f, ink, 3.6f) }
+            else -> {
+                val color = if (s == "🍐") mint else rose
+                path(color) { moveTo(50f, 30f); cubicTo(28f, 18f, 12f, 40f, 22f, 62f); cubicTo(30f, 82f, 44f, 86f, 50f, 80f); cubicTo(56f, 86f, 70f, 82f, 78f, 62f); cubicTo(88f, 40f, 72f, 18f, 50f, 30f); close() }
+                line(50f, 30f, 53f, 16f, ink, 3f); path(mint) { moveTo(53f, 22f); quadTo(64f, 10f, 72f, 18f); quadTo(62f, 28f, 53f, 22f); close() }
+                oval(30f, 40f, 8f, 12f, paper)
+            }
+        }
+    }
+
+    private fun bread(s: String) {
+        shadow()
+        if (s == "🍪") {
+            oval(18f, 20f, 64f, 64f, peach, true)
+            listOf(36f to 38f, 58f to 34f, 46f to 56f, 64f to 60f, 32f to 64f).forEach { (x, y) -> oval(x - 4f, y - 4f, 8f, 8f, 0xFF8A5A44.toInt()) }
+        } else {
+            path(peach) { moveTo(16f, 70f); cubicTo(10f, 40f, 30f, 24f, 50f, 24f); cubicTo(70f, 24f, 90f, 40f, 84f, 70f); quadTo(50f, 80f, 16f, 70f); close() }
+            path(width = 2.6f) { moveTo(34f, 40f); quadTo(38f, 50f, 34f, 60f); moveTo(50f, 36f); quadTo(54f, 48f, 50f, 62f); moveTo(66f, 40f); quadTo(70f, 50f, 66f, 60f) }
+        }
+    }
+
+    private fun meat() {
+        shadow()
+        path(rose) { moveTo(30f, 62f); cubicTo(14f, 40f, 34f, 14f, 58f, 22f); cubicTo(80f, 30f, 78f, 56f, 60f, 64f); cubicTo(50f, 68f, 40f, 70f, 30f, 62f); close() }
+        rect(22f, 60f, 22f, 10f, paper, 5f); oval(14f, 56f, 12f, 12f, paper, true); oval(16f, 66f, 12f, 12f, paper, true)
+        arc(40f, 30f, 24f, 20f, 200f, 100f, paper, 3f)
+    }
+
+    private fun tennis() {
+        shadow(); oval(18f, 18f, 64f, 64f, 0xFFD8E75A.toInt(), true)
+        arc(-2f, 22f, 40f, 56f, -60f, 120f, paper, 4f); arc(62f, 22f, 40f, 56f, 120f, 120f, paper, 4f)
+    }
+
+    private fun frisbee() {
+        shadow(); oval(12f, 34f, 76f, 34f, pink, true); oval(26f, 40f, 48f, 18f, paper, true); oval(40f, 45f, 20f, 8f, pink)
     }
 
     private fun can() {

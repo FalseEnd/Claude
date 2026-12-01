@@ -90,8 +90,9 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
 
     /** 對方開放猜的開銷，真正的金額先藏在這裡（跟資料庫一樣，猜之前拿不到） */
     private val hiddenAmounts = mutableMapOf<String, Double>()
-    /** 小貓全部的照顧紀錄（新的在前；畫面上只放最近 30 筆，跟 app_pet 一樣） */
-    private val petLog = mutableListOf<PetEvent>()
+    /** 小貓、狗狗全部的照顧紀錄（新的在前；畫面上只放最近 30 筆，跟 app_pet 一樣） */
+    private val petLogs = mapOf(Pet.Species.CAT to mutableListOf<PetEvent>(), Pet.Species.DOG to mutableListOf())
+    private fun logOf(species: Pet.Species) = petLogs.getValue(species)
     /** 上傳的照片、語音（path → 檔案內容），示範照片第一次下載時才畫 */
     private val files = ConcurrentHashMap<String, ByteArray>()
     private var nextId = 1000L
@@ -219,7 +220,7 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
         ).sortedByDescending { it.time }
 
         return AppState(
-            loaded = true, demo = true, connected = true, memosLoaded = true, dbSchema = RemoteRepository.CATS_SCHEMA,
+            loaded = true, demo = true, connected = true, memosLoaded = true, dbSchema = RemoteRepository.DOGS_SCHEMA,
             myDevice = DeviceStatus(
                 ME, 82, true, "wifi", "約 120 Mbps", false, 3_120, iso(), "samsung SM-S921B", iso(),
                 deviceName = "阿哲的 Galaxy S24", carrier = "台灣大哥大", batteryTemp = 31.5, thermal = 0,
@@ -296,11 +297,54 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
                     createdAt = iso(at(4, 22, 0)), updatedAt = iso(at(1, 22, 30))),
             ).sortedWith(Memo.ORDER),
             pet = seedPet(),
+            dog = seedDog(),
+            calorieItems = seedCalories(today),
+            calorieGoals = listOf(
+                CalorieGoal(ME, today.minusDays(20).toString(), 2200),
+                CalorieGoal(PARTNER, today.minusDays(20).toString(), 1600),
+            ),
         )
+    }
+
+    /** 這兩三天兩個人記的卡路里（今天小雨記了早餐和午餐、我記了早餐） */
+    private fun seedCalories(today: LocalDate): List<CalorieItem> {
+        var n = 0L
+        fun c(who: String, daysAgo: Long, meal: String, name: String, kcal: Int) =
+            CalorieItem(++n, who, today.minusDays(daysAgo).toString(), meal, name, kcal, iso(at(daysAgo, 12, 0)))
+        return listOf(
+            c(ME, 2, "breakfast", "蛋餅", 260), c(ME, 2, "lunch", "雞腿便當", 800), c(ME, 2, "snack", "珍珠奶茶（全糖）", 650),
+            c(ME, 2, "dinner", "鹽酥雞", 700),
+            c(PARTNER, 2, "breakfast", "無糖優格", 100), c(PARTNER, 2, "lunch", "雞胸肉沙拉", 300), c(PARTNER, 2, "dinner", "清蒸魚", 250),
+            c(PARTNER, 2, "dinner", "白飯", 280), c(PARTNER, 2, "dinner", "燙青菜", 80),
+            c(ME, 1, "breakfast", "饅頭夾蛋", 330), c(ME, 1, "lunch", "牛肉麵", 650), c(ME, 1, "dinner", "水餃 10 顆", 500),
+            c(ME, 1, "dinner", "燙青菜", 80),
+            c(PARTNER, 1, "breakfast", "蛋餅", 260), c(PARTNER, 1, "lunch", "鼎泰豐小籠包", 600), c(PARTNER, 1, "snack", "珍珠奶茶（微糖）", 450),
+            c(ME, 0, "breakfast", "火腿蛋三明治", 280), c(ME, 0, "breakfast", "拿鐵", 150),
+            c(PARTNER, 0, "breakfast", "燕麥粥", 150), c(PARTNER, 0, "breakfast", "水煮蛋", 70), c(PARTNER, 0, "lunch", "雞肉飯", 300),
+            c(PARTNER, 0, "lunch", "燙青菜", 80),
+        )
+    }
+
+    /** 我 5 天前領養的柴犬 × 臘腸犬「柴臘」：還是小奶狗，今天還沒有人餵 */
+    private fun seedDog(): PetResponse {
+        val log = logOf(Pet.Species.DOG)
+        log.clear()
+        log += listOf(
+            PetEvent(id(), PARTNER, "play", "walk", 8, iso(at(1, 20, 30))),
+            PetEvent(id(), ME, "feed", "kibble", 8, iso(at(1, 19, 0))),
+            PetEvent(id(), PARTNER, "pet", null, 2, iso(at(2, 21, 10))),
+            PetEvent(id(), ME, "adopt", "shiba+dachshund", 0, iso(at(5, 18, 0))),
+        )
+        return petPayload(Pet.Species.DOG, PetDto(
+            name = "柴臘", coat = "shiba", coat2 = "dachshund", species = "dog", fullness = 52.0, happiness = 64.0, cleanliness = 80.0,
+            xp = 64, streak = 5, lastFedOn = Pet.localDay(at(1, 19, 0)).toString(), adoptedBy = ME, adoptedAt = iso(at(5, 18, 0)),
+            updatedAt = iso(ago(30)),
+        ))
     }
 
     /** 小雨 12 天前領養的橘貓「麻糬」：已經是幼貓，連續照顧 12 天；今天小雨餵過早餐、摸了一下 */
     private fun seedPet(): PetResponse {
+        val petLog = logOf(Pet.Species.CAT)
         petLog.clear()
         petLog += listOf(
             PetEvent(id(), PARTNER, "pet", null, 2, iso(ago(118))),
@@ -312,23 +356,27 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
             PetEvent(id(), PARTNER, "adopt", "orange", 0, iso(at(12, 20, 0))),
         )
         val fed = ago(120)
-        return petPayload(PetDto(
+        return petPayload(Pet.Species.CAT, PetDto(
             name = "麻糬", coat = "orange", fullness = 66.0, happiness = 72.0, cleanliness = 61.0, xp = 168, streak = 12,
             lastFedOn = Pet.localDay(fed).toString(), adoptedBy = PARTNER, adoptedAt = iso(at(12, 20, 0)), updatedAt = iso(ago(118)),
         ))
     }
 
     /** 今天（台北時間）做過的，從照顧紀錄算 */
-    private fun petToday(): Pet.Today {
+    private fun petToday(species: Pet.Species): Pet.Today {
         val day = Pet.localDay(now())
-        val todays = petLog.filter { Pet.localDay(it.time) == day }
+        val todays = logOf(species).filter { Pet.localDay(it.time) == day }
         return Pet.Today(
             feeds = todays.count { it.action == "feed" }, plays = todays.count { it.action == "play" },
-            pets = todays.count { it.action == "pet" }, treats = todays.count { it.action == "feed" && it.item == "fish" },
+            pets = todays.count { it.action == "pet" }, treats = todays.count { it.action == "feed" && Pet.isTreat(it.item) },
         )
     }
 
-    private fun petPayload(pet: PetDto?) = PetResponse(pet, PetToday.of(petToday()), petLog.take(30))
+    private fun petPayload(species: Pet.Species, pet: PetDto?) =
+        PetResponse(pet, PetToday.of(petToday(species)), logOf(species).take(30), species = species.key)
+
+    private fun putPet(species: Pet.Species, r: PetResponse) =
+        _state.update { if (species == Pet.Species.DOG) it.copy(dog = r) else it.copy(pet = r) }
 
     private fun fences() = _state.value.places.filter { it.watchUser != ME }.map { Geo.Fence(it.id, it.lat, it.lng, it.radiusM.toDouble()) }
 
@@ -487,18 +535,21 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
                     _state.update { it.copy(memos = (it.memos + m).sortedWith(Memo.ORDER)) }
                     banner("小雨 新增了共同備忘錄", m.title, "memo")
                 }
-                "petFeed" -> {
-                    val pet = _state.value.pet?.pet ?: return@launch
-                    val food = if (Pet.decay(pet.state(), now()).fullness < 60) Pet.foods[1] else Pet.foods[2]
-                    val r = runCatching { care(PARTNER, "feed", food.key) }
-                    if (r.isSuccess && food.key != "fish") banner("小雨 餵 ${pet.name} 吃了${food.label} ${food.emoji}", "${pet.name} 吃得飽飽的 😋", "pet")
-                    if (r.isSuccess && food.key == "fish") banner("小雨 給 ${pet.name} 一條小魚乾 🐟", "${pet.name} 開心得打滾", "pet")
+                "petFeed", "dogFeed" -> {
+                    val sp = if (action == "dogFeed") Pet.Species.DOG else Pet.Species.CAT
+                    val pet = _state.value.petOf(sp)?.pet ?: return@launch
+                    val foods = Pet.foodsOf(sp)
+                    val food = if (Pet.decay(pet.state(), now()).fullness < 60) foods[1] else foods[2]
+                    val r = runCatching { care(PARTNER, "feed", food.key, sp) }
+                    if (r.isSuccess && !Pet.isTreat(food.key)) banner("小雨 餵 ${pet.name} 吃了${food.label} ${food.emoji}", "${pet.name} 吃得飽飽的 😋", "pet")
+                    if (r.isSuccess && Pet.isTreat(food.key)) banner("小雨 給 ${pet.name} 一${if (sp == Pet.Species.DOG) "塊" else "條"}${food.label} ${food.emoji}", "${pet.name} 開心得打滾", "pet")
                 }
-                "petHungry" -> {
-                    val pet = _state.value.pet?.pet ?: return@launch
+                "petHungry", "dogHungry" -> {
+                    val sp = if (action == "dogHungry") Pet.Species.DOG else Pet.Species.CAT
+                    val pet = _state.value.petOf(sp)?.pet ?: return@launch
                     // 假裝過了一天沒人照顧
                     val later = Pet.decay(pet.state().copy(at = now().minus(26, ChronoUnit.HOURS)), now())
-                    _state.update { it.copy(pet = petPayload(pet.with(later))) }
+                    putPet(sp, petPayload(sp, pet.with(later)))
                     banner("${pet.name} 肚子餓了 🥺", "今天還沒有人餵牠，快來餵牠吃飯吧", "pet")
                 }
                 "nearby" -> {
@@ -506,9 +557,10 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
                     setPartnerNearby(if (near) null else now())
                     if (!near) banner("小雨 就在你身邊 💞", "藍牙偵測到你們在一起", "nearby")
                 }
-                "petReset" -> {
-                    petLog.clear()
-                    _state.update { it.copy(pet = petPayload(null)) }
+                "petReset", "dogReset" -> {
+                    val sp = if (action == "dogReset") Pet.Species.DOG else Pet.Species.CAT
+                    logOf(sp).clear()
+                    putPet(sp, petPayload(sp, null))
                 }
                 "go" -> {
                     val place = _state.value.places.firstOrNull { it.id == placeId } ?: return@launch
@@ -767,33 +819,48 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
     }
 
     // ---------------------------------------------------------------- 一起養的小貓（規則和資料庫一樣，見 core/Pet.kt）
-    override suspend fun adoptPet(name: String, coat: String) {
+    /** 品種整理成資料庫存的樣子：貓是 coats 的 key（沒有混種），狗是 dogBreeds 的 key */
+    private fun breedOf(species: Pet.Species, coat: String, coat2: String?): Pair<String, String?> =
+        if (species == Pet.Species.DOG) {
+            if (!Pet.validBreed(coat, coat2)) throw AppException("混種要選兩種不一樣的品種", "invalid_input")
+            coat to coat2
+        } else {
+            Pet.coat(coat).key to null
+        }
+
+    override suspend fun adoptPet(name: String, coat: String, species: Pet.Species, coat2: String?) {
         val n = Pet.cleanName(name) ?: throw AppException(RemoteRepository.PET_NAME, "invalid_input")
-        if (_state.value.pet?.pet != null) throw AppException(Errors.DB_MESSAGES.getValue("pet_exists"), "pet_exists")
-        petLog.clear()
-        petLog += PetEvent(id(), ME, "adopt", Pet.coat(coat).key, 0, iso())
-        val born = Pet.newborn(now())
-        _state.update { it.copy(pet = petPayload(PetDto(name = n, coat = Pet.coat(coat).key, adoptedBy = ME, adoptedAt = iso()).with(born))) }
+        if (_state.value.petOf(species)?.pet != null) {
+            throw AppException(if (species == Pet.Species.DOG) "你們已經有一隻狗狗了" else Errors.DB_MESSAGES.getValue("pet_exists"), "pet_exists")
+        }
+        val (c, c2) = breedOf(species, coat, coat2)
+        val log = logOf(species)
+        log.clear()
+        log += PetEvent(id(), ME, "adopt", Pet.breedText(c, c2), 0, iso())
+        val born = Pet.newborn(now(), species)
+        putPet(species, petPayload(species, PetDto(name = n, coat = c, coat2 = c2, species = species.key, adoptedBy = ME, adoptedAt = iso()).with(born)))
     }
 
-    override suspend fun editPet(name: String, coat: String) {
+    override suspend fun editPet(name: String, coat: String, species: Pet.Species, coat2: String?) {
         val n = Pet.cleanName(name) ?: throw AppException(RemoteRepository.PET_NAME, "invalid_input")
-        val cur = _state.value.pet?.pet ?: throw notFound()
-        val c = Pet.coat(coat).key
-        if (n != cur.name) petLog.add(0, PetEvent(id(), ME, "rename", n, 0, iso()))
-        if (c != cur.coat) petLog.add(0, PetEvent(id(), ME, "coat", c, 0, iso()))
-        _state.update { it.copy(pet = petPayload(cur.copy(name = n, coat = c))) }
+        val cur = _state.value.petOf(species)?.pet ?: throw notFound()
+        val (c, c2) = breedOf(species, coat, coat2)
+        val log = logOf(species)
+        if (n != cur.name) log.add(0, PetEvent(id(), ME, "rename", n, 0, iso()))
+        if (c != cur.coat || c2 != cur.coat2) log.add(0, PetEvent(id(), ME, "coat", Pet.breedText(c, c2), 0, iso()))
+        putPet(species, petPayload(species, cur.copy(name = n, coat = c, coat2 = c2)))
     }
 
-    override suspend fun petAction(action: String, item: String?): PetResult = care(ME, action, item)
+    override suspend fun petAction(action: String, item: String?, species: Pet.Species): PetResult = care(ME, action, item, species)
 
     /** [who] 照顧一次：寫紀錄、更新狀態；長大了發通知 */
-    private suspend fun care(who: String, action: String, item: String?): PetResult {
-        val cur = _state.value.pet?.pet ?: throw AppException("還沒有領養貓咪", "not_found")
+    private suspend fun care(who: String, action: String, item: String?, species: Pet.Species = Pet.Species.CAT): PetResult {
+        val cur = _state.value.petOf(species)?.pet
+            ?: throw AppException(if (species == Pet.Species.DOG) "還沒有領養狗狗" else "還沒有領養貓咪", "not_found")
         val out = try {
-            Pet.act(Pet.decay(cur.state(), now()), petToday(), action, item)
+            Pet.act(Pet.decay(cur.state(), now()), petToday(species), action, item)
         } catch (e: Pet.Refused) {
-            throw AppException(Errors.DB_MESSAGES[e.code] ?: e.message.orEmpty(), e.code)
+            throw AppException(if (e.code == "pet_treats") e.message.orEmpty() else Errors.DB_MESSAGES[e.code] ?: e.message.orEmpty(), e.code)
         }
         val extra = (if (out.bonus) Pet.TASK_BONUS else 0) + (if (out.streakBonus) Pet.STREAK_BONUS else 0)
         val added = listOfNotNull(
@@ -802,8 +869,8 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
             PetEvent(id(), who, "streak", out.state.streak.toString(), Pet.STREAK_BONUS, iso()).takeIf { out.streakBonus },
             out.grewTo?.let { PetEvent(id(), who, "grow", it.label, 0, iso()) },
         )
-        petLog.addAll(0, added.reversed())
-        _state.update { it.copy(pet = petPayload(cur.with(out.state))) }
+        logOf(species).addAll(0, added.reversed())
+        putPet(species, petPayload(species, cur.with(out.state)))
         if (out.grewTo != null) banner("${cur.name} 長大了！🎉", "現在是${out.grewTo.label}了，謝謝你們的照顧", "pet")
         return PetResult(out.xp, out.bonus, out.streakBonus, out.grewTo?.label)
     }
@@ -835,6 +902,28 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
 
     // ---------------------------------------------------------------- 日曆的生活紀錄（示範資料都在記憶體裡，不用分段載入）
     override suspend fun loadDayEntries(from: LocalDate, to: LocalDate) = Unit
+
+    // ---------------------------------------------------------------- 日曆的卡路里（示範資料都在記憶體裡）
+    override suspend fun loadCalories(from: LocalDate, to: LocalDate) = Unit
+
+    override suspend fun addCalorie(day: LocalDate, meal: String, name: String, kcal: Int) {
+        Limits.calorie(meal, name, kcal)
+        val row = CalorieItem(id(), ME, day.toString(), meal, name.trim(), kcal, iso())
+        _state.update { it.copy(calorieItems = it.calorieItems + row) }
+    }
+
+    override suspend fun deleteCalorie(id: Long) {
+        _state.update { st -> st.copy(calorieItems = st.calorieItems.filterNot { it.id == id && it.userId == ME }) }
+    }
+
+    override suspend fun setCalorieGoal(day: LocalDate, kcal: Int?) {
+        Limits.calorieGoal(kcal)
+        val d = day.toString()
+        _state.update { st ->
+            val others = st.calorieGoals.filterNot { it.userId == ME && it.fromDay == d }
+            st.copy(calorieGoals = if (kcal == null) others else others + CalorieGoal(ME, d, kcal))
+        }
+    }
 
     override suspend fun saveDayEntry(id: String?, day: LocalDate, body: String, media: List<MediaItem>) {
         Limits.dayEntry(body, media)

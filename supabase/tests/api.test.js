@@ -219,7 +219,7 @@ test('健康檢查：還沒登入也能確認網址和金鑰', { skip }, async (
   const r = await ok(null, 'app_health');
   assert.equal(r.ok, true);
   assert.match(r.time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?\+00:00$/);
-  assert.equal(r.schema, 9, 'App 用 schema 判斷有沒有執行 upgrade-v2.sql（9 = 也有更多貓咪）');
+  assert.equal(r.schema, 10, 'App 用 schema 判斷有沒有執行 upgrade-v2.sql（10 = 也有狗狗和卡路里）');
   // 金鑰錯誤的 401 由雲端的 API gateway 檢查；本機的 Supabase CLI 不檢查 apikey，這裡測不到
 });
 
@@ -461,6 +461,38 @@ test('一起養的小貓：領養、照顧、對方即時看到、規則在資�
   denied(await rest(A, 'POST', 'pet_events', { couple_id: '00000000-0000-0000-0000-000000000000', action: 'bonus', xp: 999 }));
   assert.equal((await rest(B, 'GET', 'pets?select=xp')).data[0].xp, 26);
   assert.ok(typeof (await job('app_job_pet', { p_today: localToday(), p_force: true })) === 'number');
+});
+
+test('一起養的狗狗：貓狗各一隻、混種、對方即時看到', { skip }, async () => {
+  const both = await ok(A, 'app_pets');
+  assert.equal(both.cat.pet.name, '小橘');
+  assert.equal(both.dog.pet, null);
+  const adopted = await ok(B, 'app_adopt_pet', { species: 'dog', name: '柴臘', coat: 'shiba', coat2: 'dachshund' });
+  assert.equal(adopted.species, 'dog');
+  assert.equal(adopted.pet.coat2, 'dachshund');
+  assert.equal((await A.sock.notified('pet')).title, '小雨 領養了一隻小狗 🐶');
+  assert.equal((await rpc(A, 'app_adopt_pet', { species: 'dog', coat: 'corgi' })).data.details, '你們已經有一隻狗狗了');
+  const fed = await ok(A, 'app_pet_action', { species: 'dog', action: 'feed', item: 'kibble' });
+  assert.equal(fed.events[0].action, 'feed');
+  assert.equal((await B.sock.notified('pet')).title, '阿哲 餵 柴臘 吃了乾乾 🥣');
+  assert.equal((await rpc(A, 'app_pet_action', { species: 'dog', action: 'play', item: 'laser' })).data.message, 'invalid_input');
+  assert.equal((await ok(B, 'app_pets')).cat.pet.coat, 'siamese', '小貓沒有被動到');
+  assert.equal((await ok(B, 'app_pet')).pet.name, '小橘', '舊版 App 只看得到小貓');
+});
+
+test('日曆的卡路里：記下吃了什麼、設定目標，對方即時看到', { skip }, async () => {
+  const day = localToday();
+  const egg = await ok(A, 'app_add_calorie', { day, meal: 'breakfast', name: '蛋餅', kcal: 300 });
+  assert.equal(egg.userId, A.id);
+  await B.sock.next((m) => m.type === 'changed' && m.table === 'calorie_items');
+  await ok(A, 'app_set_calorie_goal', { day, kcal: 1800 });
+  await B.sock.next((m) => m.type === 'changed' && m.table === 'calorie_goals');
+  const seen = await ok(B, 'app_calories', { from: day, to: day });
+  assert.deepEqual(seen.items.map((i) => [i.name, i.kcal, i.meal]), [['蛋餅', 300, 'breakfast']]);
+  assert.deepEqual(seen.goals, [{ userId: A.id, fromDay: day, kcal: 1800 }]);
+  assert.equal((await rpc(B, 'app_delete_calorie', { id: egg.id })).data.message, 'not_found', '只能刪自己的');
+  denied(await rest(B, 'GET', 'calorie_items?select=*'));
+  assert.deepEqual(await ok(A, 'app_delete_calorie', { id: egg.id }), { ok: true });
 });
 
 test('GIPHY 貼圖：心情和安撫附上貼圖 id，通知也帶著；API key 兩個人都讀得到，但不會出現在通知或歷史紀錄', { skip }, async () => {

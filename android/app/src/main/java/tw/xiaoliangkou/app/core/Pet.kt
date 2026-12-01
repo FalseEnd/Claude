@@ -6,7 +6,8 @@ import java.time.ZoneId
 import kotlin.math.max
 
 /**
- * 兩個人一起養的小貓：規則（和資料庫 supabase/migrations/20261028000010_pet.sql 的一樣；PetTest 會比對）。
+ * 兩個人一起養的小貓和狗狗：規則（和資料庫 supabase/migrations/20261028000010_pet.sql、20261130000013_dogs.sql 的一樣；PetTest 會比對）。
+ * 一對情侶可以同時養一隻貓和一隻狗，規則一樣，只有品種、食物、玩具、長大的名字不同；狗狗可以是兩種品種的混種。
  *
  * - 三個狀態 0～100：飽足、開心、乾淨。每小時飽足 -3（大約一天半就餓扁，所以每天都要上線餵）、開心 -2
  *   （餓肚子的時候再多 -1）、乾淨 -1.2。資料庫只存上次更新的值和時間，看的時候才算到現在
@@ -32,6 +33,16 @@ object Pet {
     const val STREAK_EVERY = 7
     const val NAME_MAX = 12
 
+    /** 貓或狗（[key] 和資料庫的 species 一樣） */
+    enum class Species(val key: String, val label: String, val baby: String, val emoji: String, val defaultName: String) {
+        CAT("cat", "貓咪", "小貓", "🐱", "咪咪"),
+        DOG("dog", "狗狗", "小狗", "🐶", "豆豆");
+
+        companion object {
+            fun of(key: String?) = entries.firstOrNull { it.key == key } ?: CAT
+        }
+    }
+
     data class Stage(val key: String, val label: String, val xp: Int, val emoji: String)
 
     val stages = listOf(
@@ -42,8 +53,20 @@ object Pet {
         Stage("chonk", "大胖貓", 2000, "👑"),
     )
 
-    fun stageOf(xp: Int): Stage = stages.last { xp >= it.xp }
-    fun nextStage(xp: Int): Stage? = stages.firstOrNull { it.xp > xp }
+    /** 狗狗長大的名字（成長值和小貓一樣） */
+    val dogStages = listOf(
+        Stage("newborn", "小奶狗", 0, "🍼"),
+        Stage("kitten", "幼犬", 100, "🐾"),
+        Stage("junior", "少年犬", 400, "🎀"),
+        Stage("adult", "成犬", 1000, "🐶"),
+        Stage("chonk", "大胖狗", 2000, "👑"),
+    )
+
+    fun stagesOf(species: Species) = if (species == Species.DOG) dogStages else stages
+    fun stageOf(xp: Int, species: Species = Species.CAT): Stage = stagesOf(species).last { xp >= it.xp }
+    fun nextStage(xp: Int, species: Species = Species.CAT): Stage? = stagesOf(species).firstOrNull { it.xp > xp }
+    /** 第幾個階段（0～4，畫圖用） */
+    fun stageIndex(xp: Int): Int = stages.indexOfLast { xp >= it.xp }
 
     /** 一種貓：[since] 是資料庫要到哪一版才存得進去（0 是一開始就有的；和 supabase 的 pet_coats() 一樣） */
     data class Coat(val key: String, val label: String, val since: Int = 0)
@@ -61,6 +84,48 @@ object Pet {
 
     fun coat(key: String?) = coats.firstOrNull { it.key == key } ?: coats.first()
 
+    /** 狗狗的品種：[short] 是混種時合起來叫的（柴犬 × 臘腸犬＝柴臘） */
+    data class Breed(val key: String, val label: String, val short: String)
+
+    /** 和 supabase 的 dog_breeds() 一樣 */
+    val dogBreeds = listOf(
+        Breed("shiba", "柴犬", "柴"), Breed("dachshund", "臘腸犬", "臘"), Breed("corgi", "柯基", "柯"),
+        Breed("golden", "黃金獵犬", "黃金"), Breed("labrador", "拉布拉多", "拉"), Breed("pomeranian", "博美", "博"),
+        Breed("poodle", "貴賓", "貴"), Breed("frenchie", "法鬥", "法"), Breed("husky", "哈士奇", "哈"),
+        Breed("formosan", "台灣犬", "台"), Breed("chihuahua", "吉娃娃", "吉"), Breed("border", "邊境牧羊犬", "邊牧"),
+        Breed("maltese", "馬爾濟斯", "馬"), Breed("schnauzer", "雪納瑞", "雪"), Breed("beagle", "米格魯", "米"),
+    )
+
+    fun breed(key: String?) = dogBreeds.firstOrNull { it.key == key } ?: dogBreeds.first()
+    fun isBreed(key: String?) = dogBreeds.any { it.key == key }
+
+    /** 混種要兩種不一樣的品種；[coat2] 是 null 是純種 */
+    fun validBreed(coat: String, coat2: String?) = isBreed(coat) && (coat2 == null || (isBreed(coat2) && coat2 != coat))
+
+    /** 柴犬、柴犬 × 臘腸犬 */
+    fun breedLabel(coat: String?, coat2: String?): String {
+        val a = breed(coat)
+        val b = coat2?.takeIf { isBreed(it) && it != a.key }?.let { breed(it) } ?: return a.label
+        return "${a.label} × ${b.label}"
+    }
+
+    /** 混種的暱稱：柴臘、黃金哈（純種是 null） */
+    fun mixNickname(coat: String?, coat2: String?): String? {
+        val b = coat2?.takeIf { isBreed(it) && it != coat }?.let { breed(it) } ?: return null
+        return breed(coat).short + b.short
+    }
+
+    /** 品種的名字：貓是毛色，狗是品種（混種是兩種） */
+    fun kindLabel(species: Species, coat: String?, coat2: String? = null) =
+        if (species == Species.DOG) breedLabel(coat, coat2) else coat(coat).label
+
+    /** 照顧紀錄裡的品種：shiba、shiba+dachshund */
+    fun breedText(coat: String, coat2: String?) = coat + (coat2?.let { "+$it" } ?: "")
+    fun parseBreedText(text: String?): Pair<String?, String?> {
+        val parts = text.orEmpty().split('+')
+        return parts.getOrNull(0)?.ifEmpty { null } to parts.getOrNull(1)?.ifEmpty { null }
+    }
+
     /** 牠的狀態（[at] 是算到哪個時間） */
     data class State(
         val fullness: Double,
@@ -71,8 +136,9 @@ object Pet {
         val lastFedOn: LocalDate? = null,
         val bonusOn: LocalDate? = null,
         val at: Instant,
+        val species: Species = Species.CAT,
     ) {
-        val stage get() = stageOf(xp)
+        val stage get() = stageOf(xp, species)
     }
 
     /** 從 [s] 的時間過到 [at]：狀態慢慢往下掉 */
@@ -103,8 +169,26 @@ object Pet {
         Item("yarn", "毛線球", "🧶", -4, 15, -6, 8),
     )
 
-    fun food(key: String?) = foods.firstOrNull { it.key == key }
-    fun toy(key: String?) = toys.firstOrNull { it.key == key }
+    /** 狗狗的：數字和小貓的一一對應（肉乾是零食，像小魚乾） */
+    val dogFoods = listOf(
+        Item("kibble", "乾乾", "🥣", 30, 2, 0, 8),
+        Item("can", "罐罐", "🥫", 45, 8, 0, 12),
+        Item("jerky", "肉乾", "🍖", 10, 15, 0, 6),
+    )
+    val dogToys = listOf(
+        Item("ball", "接球", "🎾", -6, 20, -4, 10),
+        Item("frisbee", "飛盤", "🥏", -8, 25, -2, 10),
+        Item("walk", "散步", "🦮", -4, 15, -6, 8),
+    )
+
+    fun foodsOf(species: Species) = if (species == Species.DOG) dogFoods else foods
+    fun toysOf(species: Species) = if (species == Species.DOG) dogToys else toys
+    /** 零食（一天最多 [TREATS_PER_DAY] 次）：小魚乾、肉乾 */
+    fun treatOf(species: Species) = if (species == Species.DOG) "jerky" else "fish"
+    fun isTreat(key: String?) = key == "fish" || key == "jerky"
+
+    fun food(key: String?) = (foods + dogFoods).firstOrNull { it.key == key }
+    fun toy(key: String?) = (toys + dogToys).firstOrNull { it.key == key }
 
     /** 今天（台北時間）已經做過的：餵了幾次、玩了幾次、摸了幾次、小魚乾給了幾次 */
     data class Today(val feeds: Int = 0, val plays: Int = 0, val pets: Int = 0, val treats: Int = 0) {
@@ -132,21 +216,24 @@ object Pet {
         var streak = s.streak
         var lastFed = s.lastFedOn
         val day = localDay(s.at)
+        val treat = treatOf(s.species)
         when (action) {
             "feed" -> {
-                val food = food(item) ?: throw Refused("invalid_input", "沒有這種食物")
+                val food = foodsOf(s.species).firstOrNull { it.key == item } ?: throw Refused("invalid_input", "沒有這種食物")
                 if (f >= 95) throw Refused("pet_full", "牠吃不下了，晚點再餵")
-                if (food.key == "fish" && today.treats >= TREATS_PER_DAY) throw Refused("pet_treats", "小魚乾今天給太多了，明天再給")
+                if (food.key == treat && today.treats >= TREATS_PER_DAY) {
+                    throw Refused("pet_treats", "${food(treat)!!.label}今天給太多了，明天再給")
+                }
                 xp = if (f < 70) food.xp else 0
                 f += food.fullness; h += food.happiness
-                t = t.copy(feeds = t.feeds + 1, treats = t.treats + if (food.key == "fish") 1 else 0)
+                t = t.copy(feeds = t.feeds + 1, treats = t.treats + if (food.key == treat) 1 else 0)
                 if (lastFed != day) {
                     streak = if (lastFed == day.minusDays(1)) streak + 1 else 1
                     lastFed = day
                 }
             }
             "play" -> {
-                val toy = toy(item) ?: throw Refused("invalid_input", "沒有這種玩具")
+                val toy = toysOf(s.species).firstOrNull { it.key == item } ?: throw Refused("invalid_input", "沒有這種玩具")
                 if (f < 15) throw Refused("pet_hungry", "牠肚子太餓了，先餵牠吃點東西")
                 xp = if (h < 85) toy.xp else 0
                 f += toy.fullness; h += toy.happiness; c += toy.cleanliness
@@ -197,6 +284,15 @@ object Pet {
         SLEEPING("呼嚕呼嚕…睡著了", "💤"),
     }
 
+    /** 心情的話：狗狗睡覺、開心時說的不一樣 */
+    fun moodText(m: Mood, species: Species) = when {
+        species != Species.DOG -> m.text
+        m == Mood.SLEEPING -> "呼呼…睡著了"
+        m == Mood.HAPPY -> "尾巴搖不停！最喜歡你們了"
+        m == Mood.LONELY -> "好無聊，帶我出去玩"
+        else -> m.text
+    }
+
     fun mood(s: State, at: Instant = s.at): Mood {
         val hour = at.atZone(TAIPEI).hour
         return when {
@@ -213,8 +309,11 @@ object Pet {
     fun cleanName(name: String): String? = name.trim().takeIf { it.codePointCount(0, it.length) in 1..NAME_MAX }
 
     /** 一隻剛領養的小貓 */
-    fun newborn(at: Instant) = State(fullness = 80.0, happiness = 80.0, cleanliness = 100.0, xp = 0, at = at)
+    fun newborn(at: Instant, species: Species = Species.CAT) =
+        State(fullness = 80.0, happiness = 80.0, cleanliness = 100.0, xp = 0, at = at, species = species)
 
     /** 摸摸時牠說的話（隨機一句） */
     val purrs = listOf("喵～", "呼嚕呼嚕…", "再摸一下嘛", "喵嗚～ 好舒服", "蹭蹭你", "最喜歡你了 💕")
+    val woofs = listOf("汪！", "尾巴搖不停～", "再摸一下嘛", "汪嗚～ 好舒服", "舔舔你", "最喜歡你了 💕")
+    fun purrsOf(species: Species) = if (species == Species.DOG) woofs else purrs
 }

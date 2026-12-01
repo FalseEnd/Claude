@@ -289,11 +289,14 @@ import java.time.ZoneId
 }
 
 /**
- * 一起養的小貓（app_pet 的 pet）：狀態是資料庫在 [updatedAt] 算好的，畫面上用 [state] 和 [Pet.decay] 一直算到現在
+ * 一起養的小貓、狗狗（app_pet 的 pet）：狀態是資料庫在 [updatedAt] 算好的，畫面上用 [state] 和 [Pet.decay] 一直算到現在。
+ * 狗狗的 [coat] 是品種，[coat2] 是混到的另一種（純種是 null）
  */
 @Serializable data class PetDto(
     val name: String,
     val coat: String = "orange",
+    val species: String = "cat",
+    val coat2: String? = null,
     val fullness: Double = 80.0,
     val happiness: Double = 80.0,
     val cleanliness: Double = 100.0,
@@ -306,8 +309,12 @@ import java.time.ZoneId
     val updatedAt: String? = null,
 ) {
     val adopted: Instant? get() = adoptedAt?.toInstantOrNull()
+    val kind: Pet.Species get() = Pet.Species.of(species)
+    /** 品種的名字：橘貓、柴犬 × 臘腸犬 */
+    val kindLabel: String get() = Pet.kindLabel(kind, coat, coat2)
 
     fun state() = Pet.State(
+        species = kind,
         fullness = fullness, happiness = happiness, cleanliness = cleanliness, xp = xp, streak = streak,
         lastFedOn = lastFedOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
         bonusOn = bonusOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
@@ -344,13 +351,36 @@ import java.time.ZoneId
 /** 這次照顧得到的：成長值、今天的任務獎勵、連續照顧獎勵、長大成什麼（沒有長大是 null） */
 @Serializable data class PetResult(val xp: Int = 0, val bonus: Boolean = false, val streakBonus: Boolean = false, val grewTo: String? = null)
 
-/** app_pet、app_pet_action 回傳的：還沒領養的話 [pet] 是 null */
+/** app_pet、app_pet_action 回傳的：還沒領養的話 [pet] 是 null（[species] 是哪一隻的；舊的資料庫沒有，是小貓） */
 @Serializable data class PetResponse(
     val pet: PetDto? = null,
     val today: PetToday = PetToday(),
     val events: List<PetEvent> = emptyList(),
     val result: PetResult? = null,
+    val species: String = "cat",
 )
+
+/** 日曆的卡路里：一個人某一天吃的一樣東西（meal 是 breakfast、lunch、dinner、snack） */
+@Serializable data class CalorieItem(
+    val id: Long,
+    val userId: String,
+    val day: String,
+    val meal: String,
+    val name: String,
+    val kcal: Int,
+    val createdAt: String? = null,
+) {
+    val date: LocalDate? get() = runCatching { LocalDate.parse(day) }.getOrNull()
+}
+
+/** 每天的目標：從 [fromDay] 開始，到下一次改之前都是 [kcal] */
+@Serializable data class CalorieGoal(val userId: String, val fromDay: String, val kcal: Int)
+
+/** app_calories、app_set_calorie_goal 回傳的 */
+@Serializable data class CalorieResponse(val items: List<CalorieItem> = emptyList(), val goals: List<CalorieGoal> = emptyList())
+
+/** app_pets 回傳的：小貓和狗狗 */
+@Serializable data class PetsResponse(val cat: PetResponse = PetResponse(), val dog: PetResponse = PetResponse(species = "dog"))
 
 /** app_pending_notifications 回傳的通知 */
 @Serializable data class PendingNotification(

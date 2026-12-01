@@ -2642,6 +2642,471 @@ create or replace function public.app_health(jsonb default '{}') returns jsonb
 language sql stable set search_path = public set timezone to 'UTC' as $$
   select jsonb_build_object('ok', true, 'time', now(), 'schema', 9)
 $$;
+notify pgrst, 'reload schema';create or replace function public.dog_breeds() returns text[]
+language sql immutable parallel safe as $$
+  select array['shiba', 'dachshund', 'corgi', 'golden', 'labrador', 'pomeranian', 'poodle', 'frenchie', 'husky',
+               'formosan', 'chihuahua', 'border', 'maltese', 'schnauzer', 'beagle']
+$$;
+alter table public.pets add column if not exists species text not null default 'cat';
+alter table public.pets add column if not exists coat2 text;
+alter table public.pet_events add column if not exists species text not null default 'cat';
+create index if not exists pet_events_couple_species_time on public.pet_events (couple_id, species, created_at desc);
+do $$
+declare
+  v_name text;
+begin
+  select conname into v_name from pg_constraint
+  where conrelid = 'public.pets'::regclass and contype = 'p' and array_length(conkey, 1) = 1;
+  if v_name is not null then
+    execute format('alter table public.pets drop constraint %I', v_name);
+    alter table public.pets add constraint pets_pkey primary key (couple_id, species);
+  end if;
+end $$;
+alter table public.pets drop constraint if exists pets_species_check,
+  add constraint pets_species_check check (species in ('cat', 'dog')) not valid;
+alter table public.pet_events drop constraint if exists pet_events_species_check,
+  add constraint pet_events_species_check check (species in ('cat', 'dog')) not valid;
+alter table public.pets drop constraint if exists pets_coat_check,
+  add constraint pets_coat_check check (
+    (species = 'cat' and coat = any (public.pet_coats()) and coat2 is null)
+    or (species = 'dog' and coat = any (public.dog_breeds())
+        and (coat2 is null or (coat2 = any (public.dog_breeds()) and coat2 <> coat)))
+  ) not valid;
+drop function if exists public.pet_stage(integer);
+drop function if exists public.pet_today_counts(uuid);
+drop function if exists public.pet_payload(uuid);
+create or replace function public.pet_species(p jsonb) returns text
+language plpgsql immutable as $$
+declare
+  v text := coalesce(nullif(p->>'species', ''), 'cat');
+begin
+  if v not in ('cat', 'dog') then raise exception 'invalid_input'; end if;
+  return v;
+end $$;
+create or replace function public.pet_stage(p_xp integer, p_species text) returns text
+language sql immutable parallel safe as $$
+  select case when p_species = 'dog' then
+    case when p_xp >= 2000 then '大胖狗' when p_xp >= 1000 then '成犬' when p_xp >= 400 then '少年犬'
+         when p_xp >= 100 then '幼犬' else '小奶狗' end
+  else
+    case when p_xp >= 2000 then '大胖貓' when p_xp >= 1000 then '成貓' when p_xp >= 400 then '少年貓'
+         when p_xp >= 100 then '幼貓' else '小奶貓' end
+  end
+$$;
+create or replace function public.pet_breed_text(p_coat text, p_coat2 text) returns text
+language sql immutable parallel safe as $$
+  select p_coat || coalesce('+' || p_coat2, '')
+$$;
+create or replace function public.pet_breed_ok(p_species text, p_coat text, p_coat2 text) returns boolean
+language sql immutable parallel safe as $$
+  select case p_species
+    when 'cat' then p_coat = any (pet_coats()) and p_coat2 is null
+    when 'dog' then p_coat = any (dog_breeds()) and (p_coat2 is null or (p_coat2 = any (dog_breeds()) and p_coat2 <> p_coat))
+    else false end
+$$;
+create or replace function public.pet_today_counts(p_couple uuid, p_species text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'feeds',  count(*) filter (where e.action = 'feed'),
+    'plays',  count(*) filter (where e.action = 'play'),
+    'pets',   count(*) filter (where e.action = 'pet'),
+    'treats', count(*) filter (where e.action = 'feed' and e.item in ('fish', 'jerky')))
+  from pet_events e
+  where e.couple_id = p_couple and e.species = p_species
+    and (e.created_at at time zone pet_zone())::date = pet_today()
+$$;
+create or replace function public.pet_payload(p_couple uuid, p_species text) returns jsonb
+language plpgsql stable security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  p pets;
+begin
+  select * into p from pets where couple_id = p_couple and species = p_species;
+  if not found then
+    return jsonb_build_object('pet', null, 'species', p_species, 'today', pet_today_counts(p_couple, p_species), 'events', '[]'::jsonb);
+  end if;
+  p := pet_at(p, now());
+  return jsonb_build_object(
+    'pet', camel(to_jsonb(p) - 'couple_id' - 'reminded_on'),
+    'species', p_species,
+    'today', pet_today_counts(p_couple, p_species),
+    'events', camel_rows((select jsonb_agg(to_jsonb(e) - 'couple_id' order by e.created_at desc, e.id desc)
+                          from (select * from pet_events where couple_id = p_couple and species = p_species
+                                order by created_at desc, id desc limit 30) e)));
+end $$;
+create or replace function public.app_pet(jsonb default '{}') returns jsonb
+language plpgsql stable security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_couple uuid := couple_of(auth.uid());
+begin
+  if v_couple is null then raise exception 'not_paired'; end if;
+  return pet_payload(v_couple, pet_species($1));
+end $$;
+create or replace function public.app_pets(jsonb default '{}') returns jsonb
+language plpgsql stable security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_couple uuid := couple_of(auth.uid());
+begin
+  if v_couple is null then raise exception 'not_paired'; end if;
+  return jsonb_build_object('cat', pet_payload(v_couple, 'cat'), 'dog', pet_payload(v_couple, 'dog'));
+end $$;
+create or replace function public.app_adopt_pet(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_me      uuid := auth.uid();
+  v_couple  uuid := couple_of(auth.uid());
+  v_species text := pet_species($1);
+  v_dog     boolean := v_species = 'dog';
+  v_name    text := btrim(coalesce($1->>'name', ''));
+  v_coat    text := coalesce(nullif($1->>'coat', ''), case when v_dog then 'shiba' else 'orange' end);
+  v_coat2   text := nullif($1->>'coat2', '');
+begin
+  if v_me is null then raise exception 'not_authenticated'; end if;
+  if v_couple is null then raise exception 'not_paired'; end if;
+  if v_name = '' then v_name := case when v_dog then '豆豆' else '咪咪' end; end if;
+  if char_length(v_name) > 12 or not pet_breed_ok(v_species, v_coat, v_coat2) then
+    raise exception 'invalid_input';
+  end if;
+  insert into pets (couple_id, species, name, coat, coat2, adopted_by) values (v_couple, v_species, v_name, v_coat, v_coat2, v_me)
+  on conflict (couple_id, species) do nothing;
+  if not found then
+    raise exception 'pet_exists' using detail = case when v_dog then '你們已經有一隻狗狗了' else '你們已經有一隻貓咪了' end;
+  end if;
+  insert into pet_events (couple_id, species, user_id, action, item) values (v_couple, v_species, v_me, 'adopt', pet_breed_text(v_coat, v_coat2));
+  perform enqueue_notification(partner_of(v_me), 'pet',
+    display_name_of(v_me) || case when v_dog then ' 領養了一隻小狗 🐶' else ' 領養了一隻小貓 🐱' end,
+    '牠叫「' || v_name || '」，快來跟牠打招呼', jsonb_build_object('pet', true, 'species', v_species));
+  return pet_payload(v_couple, v_species);
+end $$;
+create or replace function public.app_rename_pet(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_couple  uuid := couple_of(auth.uid());
+  v_species text := pet_species($1);
+  v_name    text := btrim(coalesce($1->>'name', ''));
+begin
+  if v_couple is null then raise exception 'not_paired'; end if;
+  if v_name = '' or char_length(v_name) > 12 then raise exception 'invalid_input'; end if;
+  update pets set name = v_name where couple_id = v_couple and species = v_species;
+  if not found then raise exception 'not_found'; end if;
+  insert into pet_events (couple_id, species, user_id, action, item) values (v_couple, v_species, auth.uid(), 'rename', left(v_name, 20));
+  return pet_payload(v_couple, v_species);
+end $$;
+create or replace function public.app_update_pet(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_me      uuid := auth.uid();
+  v_couple  uuid := couple_of(auth.uid());
+  v_species text := pet_species($1);
+  v_name    text := btrim($1->>'name');
+  v_coat    text;
+  v_coat2   text;
+  p         pets;
+begin
+  if v_me is null then raise exception 'not_authenticated'; end if;
+  if v_couple is null then raise exception 'not_paired'; end if;
+  if v_name is not null and (v_name = '' or char_length(v_name) > 12) then raise exception 'invalid_input'; end if;
+  select * into p from pets where couple_id = v_couple and species = v_species for update;
+  if not found then
+    raise exception 'not_found' using detail = case when v_species = 'dog' then '還沒有領養狗狗' else '還沒有領養貓咪' end;
+  end if;
+  v_coat := coalesce(nullif($1->>'coat', ''), p.coat);
+  v_coat2 := case when $1 ? 'coat2' then nullif($1->>'coat2', '') else p.coat2 end;
+  if not pet_breed_ok(v_species, v_coat, v_coat2) then raise exception 'invalid_input'; end if;
+  if v_name is not null and v_name <> p.name then
+    update pets set name = v_name where couple_id = v_couple and species = v_species;
+    insert into pet_events (couple_id, species, user_id, action, item) values (v_couple, v_species, v_me, 'rename', left(v_name, 20));
+  end if;
+  if v_coat <> p.coat or v_coat2 is distinct from p.coat2 then
+    update pets set coat = v_coat, coat2 = v_coat2 where couple_id = v_couple and species = v_species;
+    insert into pet_events (couple_id, species, user_id, action, item) values (v_couple, v_species, v_me, 'coat', pet_breed_text(v_coat, v_coat2));
+  end if;
+  return pet_payload(v_couple, v_species);
+end $$;
+create or replace function public.app_pet_action(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_me      uuid := auth.uid();
+  v_couple  uuid := couple_of(auth.uid());
+  v_species text := pet_species($1);
+  v_dog     boolean := v_species = 'dog';
+  v_action  text := $1->>'action';
+  v_item    text := nullif($1->>'item', '');
+  v_today   date;
+  t         jsonb;
+  p         pets;
+  v_before  text;
+  v_after   text;
+  v_xp      integer;
+  v_df double precision := 0; v_dh double precision := 0; v_dc double precision := 0;
+  v_bonus   boolean := false;
+  v_sbonus  boolean := false;
+  v_feeds integer; v_plays integer; v_pets integer; v_treats integer;
+  v_done_before boolean;
+  v_food    text;
+  v_treat   text := case when v_dog then 'jerky' else 'fish' end;
+begin
+  if v_me is null then raise exception 'not_authenticated'; end if;
+  if v_couple is null then raise exception 'not_paired'; end if;
+  select * into p from pets where couple_id = v_couple and species = v_species for update;
+  if not found then
+    raise exception 'not_found' using detail = case when v_dog then '還沒有領養狗狗' else '還沒有領養貓咪' end;
+  end if;
+  p := pet_at(p, now());
+  v_today := pet_today();
+  t := pet_today_counts(v_couple, v_species);
+  v_feeds := (t->>'feeds')::integer; v_plays := (t->>'plays')::integer;
+  v_pets := (t->>'pets')::integer; v_treats := (t->>'treats')::integer;
+  v_done_before := v_feeds > 0 and v_plays > 0 and v_pets >= 3;
+  v_before := pet_stage(p.xp, v_species);
+  if v_action = 'feed' then
+    if v_item is null or not (v_item = any (array['kibble', 'can', v_treat])) then raise exception 'invalid_input'; end if;
+    if p.fullness >= 95 then raise exception 'pet_full' using detail = '牠吃不下了，晚點再餵'; end if;
+    if v_item = v_treat and v_treats >= 3 then
+      raise exception 'pet_treats' using detail = case when v_dog then '肉乾今天給太多了，明天再給' else '小魚乾今天給太多了，明天再給' end;
+    end if;
+    select x.df, x.dh, x.xp into v_df, v_dh, v_xp
+    from (values ('kibble', 30, 2, 8), ('can', 45, 8, 12), ('fish', 10, 15, 6), ('jerky', 10, 15, 6)) as x(k, df, dh, xp) where x.k = v_item;
+    if p.fullness >= 70 then v_xp := 0; end if;
+    v_feeds := v_feeds + 1;
+    if v_item = v_treat then v_treats := v_treats + 1; end if;
+    if p.last_fed_on is distinct from v_today then
+      p.streak := case when p.last_fed_on = v_today - 1 then p.streak + 1 else 1 end;
+      v_sbonus := p.streak % 7 = 0;
+      p.last_fed_on := v_today;
+    end if;
+  elsif v_action = 'play' then
+    if v_item is null or not (v_item = any (case when v_dog then array['ball', 'frisbee', 'walk'] else array['wand', 'laser', 'yarn'] end)) then
+      raise exception 'invalid_input';
+    end if;
+    if p.fullness < 15 then raise exception 'pet_hungry' using detail = '牠肚子太餓了，先餵牠吃點東西'; end if;
+    select x.df, x.dh, x.dc, x.xp into v_df, v_dh, v_dc, v_xp
+    from (values ('wand', -6, 20, -4, 10), ('laser', -8, 25, -2, 10), ('yarn', -4, 15, -6, 8),
+                 ('ball', -6, 20, -4, 10), ('frisbee', -8, 25, -2, 10), ('walk', -4, 15, -6, 8)) as x(k, df, dh, dc, xp) where x.k = v_item;
+    if p.happiness >= 85 then v_xp := 0; end if;
+    v_plays := v_plays + 1;
+  elsif v_action = 'pet' then
+    v_item := null;
+    v_xp := case when v_pets < 15 then 2 else 0 end;
+    v_dh := 4;
+    v_pets := v_pets + 1;
+  elsif v_action = 'bath' then
+    v_item := null;
+    if p.cleanliness >= 90 then raise exception 'pet_clean' using detail = '牠已經很乾淨了'; end if;
+    v_xp := case when p.cleanliness < 60 then 15 else 0 end;
+    v_dc := 100 - p.cleanliness;
+    v_dh := -10;
+  elsif v_action = 'brush' then
+    v_item := null;
+    if p.cleanliness >= 98 then raise exception 'pet_clean' using detail = '牠已經很乾淨了'; end if;
+    v_xp := case when p.cleanliness < 85 then 6 else 0 end;
+    v_dc := 25;
+    v_dh := 6;
+  else
+    raise exception 'invalid_input';
+  end if;
+  p.fullness := least(100, greatest(0, p.fullness + v_df));
+  p.happiness := least(100, greatest(0, p.happiness + v_dh));
+  p.cleanliness := least(100, greatest(0, p.cleanliness + v_dc));
+  insert into pet_events (couple_id, species, user_id, action, item, xp) values (v_couple, v_species, v_me, v_action, v_item, v_xp);
+  if not v_done_before and v_feeds > 0 and v_plays > 0 and v_pets >= 3 and p.bonus_on is distinct from v_today then
+    v_bonus := true;
+    p.bonus_on := v_today;
+    insert into pet_events (couple_id, species, user_id, action, xp) values (v_couple, v_species, v_me, 'bonus', 20);
+  end if;
+  if v_sbonus then
+    insert into pet_events (couple_id, species, user_id, action, item, xp) values (v_couple, v_species, v_me, 'streak', p.streak::text, 30);
+  end if;
+  p.xp := p.xp + v_xp + case when v_bonus then 20 else 0 end + case when v_sbonus then 30 else 0 end;
+  update pets set fullness = p.fullness, happiness = p.happiness, cleanliness = p.cleanliness, xp = p.xp,
+    streak = p.streak, last_fed_on = p.last_fed_on, bonus_on = p.bonus_on, updated_at = p.updated_at
+  where couple_id = v_couple and species = v_species;
+  if v_action = 'feed' and v_item <> v_treat then
+    v_food := case v_item when 'kibble' then '乾乾 🥣' else '罐罐 🥫' end;
+    perform enqueue_notification(partner_of(v_me), 'pet', display_name_of(v_me) || ' 餵 ' || p.name || ' 吃了' || v_food,
+      p.name || ' 吃得飽飽的 😋', jsonb_build_object('pet', true, 'species', v_species));
+  elsif v_action = 'bath' then
+    perform enqueue_notification(partner_of(v_me), 'pet', display_name_of(v_me) || ' 幫 ' || p.name || ' 洗了澡 🛁',
+      p.name || ' 香噴噴的，雖然有點不高興', jsonb_build_object('pet', true, 'species', v_species));
+  end if;
+  v_after := pet_stage(p.xp, v_species);
+  if v_after <> v_before then
+    insert into pet_events (couple_id, species, user_id, action, item) values (v_couple, v_species, v_me, 'grow', v_after);
+    perform enqueue_notification(m.user_id, 'pet', p.name || ' 長大了！🎉', '現在是' || v_after || '了，謝謝你們的照顧',
+      jsonb_build_object('pet', true, 'species', v_species))
+    from couple_members m where m.couple_id = v_couple and m.left_at is null;
+  end if;
+  return pet_payload(v_couple, v_species) || jsonb_build_object('result', jsonb_build_object(
+    'xp', v_xp + case when v_bonus then 20 else 0 end + case when v_sbonus then 30 else 0 end,
+    'bonus', v_bonus, 'streakBonus', v_sbonus,
+    'grewTo', case when v_after <> v_before then v_after end));
+end $$;
+create or replace function public.app_job_pet_reminders(p_today date) returns integer
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_sent integer := 0;
+  r      record;
+begin
+  for r in
+    select x.couple_id, x.species, x.name from (
+      select p.couple_id, p.species, p.name, (pet_at(p, now())).fullness as fullness, p.last_fed_on, p.reminded_on
+      from pets p
+    ) x
+    where x.last_fed_on is distinct from p_today and x.fullness < 35 and x.reminded_on is distinct from p_today
+  loop
+    update pets set reminded_on = p_today where couple_id = r.couple_id and species = r.species;
+    perform enqueue_notification(m.user_id, 'pet', r.name || ' 肚子餓了 🥺', '今天還沒有人餵牠，快來餵牠吃飯吧',
+      jsonb_build_object('pet', true, 'species', r.species))
+    from couple_members m where m.couple_id = r.couple_id and m.left_at is null;
+    v_sent := v_sent + 1;
+  end loop;
+  return v_sent;
+end $$;
+revoke all on function public.dog_breeds(), public.pet_species(jsonb), public.pet_stage(integer, text), public.pet_breed_text(text, text),
+  public.pet_breed_ok(text, text, text), public.pet_today_counts(uuid, text), public.pet_payload(uuid, text)
+  from public, anon, authenticated;
+revoke all on function public.app_pets(jsonb) from public, anon;
+grant execute on function public.app_pets(jsonb) to authenticated;
+notify pgrst, 'reload schema';create table if not exists public.calorie_goals (
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  from_day    date not null,
+  kcal        integer not null check (kcal between 800 and 5000),
+  updated_at  timestamptz not null default now(),
+  primary key (user_id, from_day)
+);
+create table if not exists public.calorie_items (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  day         date not null,
+  meal        text not null check (meal in ('breakfast', 'lunch', 'dinner', 'snack')),
+  name        text not null check (char_length(name) between 1 and 30),
+  kcal        integer not null check (kcal between 1 and 5000),
+  created_at  timestamptz not null default now()
+);
+create index if not exists calorie_items_user_day on public.calorie_items (user_id, day);
+alter table public.calorie_goals enable row level security;
+alter table public.calorie_items enable row level security;
+revoke all on public.calorie_goals, public.calorie_items from anon, authenticated;
+drop trigger if exists realtime_calorie_items on public.calorie_items;
+create trigger realtime_calorie_items after insert or update or delete on public.calorie_items
+  for each row execute function public.tg_changed();
+drop trigger if exists realtime_calorie_goals on public.calorie_goals;
+create trigger realtime_calorie_goals after insert or update or delete on public.calorie_goals
+  for each row execute function public.tg_changed();
+create or replace function public.calorie_people() returns uuid[]
+language sql stable security definer set search_path = public as $$
+  select array_remove(array[auth.uid(), partner_of(auth.uid())], null)
+$$;
+create or replace function public.calorie_day(p jsonb) returns date
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_day date;
+begin
+  begin
+    v_day := (p->>'day')::date;
+  exception when others then
+    raise exception 'invalid_input';
+  end;
+  if v_day is null or v_day < pet_today() - 400 or v_day > pet_today() + 7 then raise exception 'invalid_input'; end if;
+  return v_day;
+end $$;
+create or replace function public.calorie_goal_rows() returns jsonb
+language sql stable security definer set search_path = public set timezone to 'UTC' as $$
+  select coalesce(camel_rows((select jsonb_agg(to_jsonb(g) - 'updated_at' order by g.user_id, g.from_day)
+                              from calorie_goals g where g.user_id = any (calorie_people()))), '[]'::jsonb)
+$$;
+create or replace function public.app_calories(jsonb default '{}') returns jsonb
+language plpgsql stable security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_from date;
+  v_to   date;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+  begin
+    v_from := ($1->>'from')::date;
+    v_to := ($1->>'to')::date;
+  exception when others then
+    raise exception 'invalid_input';
+  end;
+  if v_from is null or v_to is null or v_to < v_from or v_to - v_from > 62 then raise exception 'invalid_input'; end if;
+  return jsonb_build_object(
+    'items', coalesce(camel_rows((select jsonb_agg(to_jsonb(i) order by i.day, i.created_at, i.id)
+                                  from calorie_items i
+                                  where i.user_id = any (calorie_people()) and i.day between v_from and v_to)), '[]'::jsonb),
+    'goals', calorie_goal_rows());
+end $$;
+create or replace function public.app_add_calorie(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_me   uuid := auth.uid();
+  v_day  date := calorie_day($1);
+  v_meal text := $1->>'meal';
+  v_name text := btrim(coalesce($1->>'name', ''));
+  v_kcal integer;
+  r      calorie_items;
+begin
+  if v_me is null then raise exception 'not_authenticated'; end if;
+  begin
+    v_kcal := ($1->>'kcal')::integer;
+  exception when others then
+    raise exception 'invalid_input';
+  end;
+  if v_meal is null or v_meal not in ('breakfast', 'lunch', 'dinner', 'snack') or v_name = '' or char_length(v_name) > 30
+     or v_kcal is null or v_kcal not between 1 and 5000 then
+    raise exception 'invalid_input';
+  end if;
+  if (select count(*) from calorie_items where user_id = v_me and day = v_day) >= 50 then
+    raise exception 'calorie_limit' using detail = '這天記太多筆了';
+  end if;
+  insert into calorie_items (user_id, day, meal, name, kcal) values (v_me, v_day, v_meal, v_name, v_kcal) returning * into r;
+  return camel(to_jsonb(r));
+end $$;
+create or replace function public.app_delete_calorie(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_id bigint;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+  begin
+    v_id := ($1->>'id')::bigint;
+  exception when others then
+    raise exception 'invalid_input';
+  end;
+  delete from calorie_items where id = v_id and user_id = auth.uid();
+  if not found then raise exception 'not_found'; end if;
+  return jsonb_build_object('ok', true);
+end $$;
+create or replace function public.app_set_calorie_goal(jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = public set timezone to 'UTC' as $$
+declare
+  v_me   uuid := auth.uid();
+  v_day  date := calorie_day($1);
+  v_kcal integer;
+begin
+  if v_me is null then raise exception 'not_authenticated'; end if;
+  begin
+    v_kcal := ($1->>'kcal')::integer;
+  exception when others then
+    raise exception 'invalid_input';
+  end;
+  if v_kcal is null then
+    delete from calorie_goals where user_id = v_me and from_day = v_day;
+  elsif v_kcal not between 800 and 5000 then
+    raise exception 'invalid_input' using detail = '目標要在 800～5000 大卡之間';
+  else
+    insert into calorie_goals (user_id, from_day, kcal) values (v_me, v_day, v_kcal)
+    on conflict (user_id, from_day) do update set kcal = excluded.kcal, updated_at = now();
+  end if;
+  return jsonb_build_object('goals', calorie_goal_rows());
+end $$;
+revoke all on function public.calorie_people(), public.calorie_day(jsonb), public.calorie_goal_rows() from public, anon, authenticated;
+revoke all on function public.app_calories(jsonb), public.app_add_calorie(jsonb), public.app_delete_calorie(jsonb),
+  public.app_set_calorie_goal(jsonb) from public, anon;
+grant execute on function public.app_calories(jsonb), public.app_add_calorie(jsonb), public.app_delete_calorie(jsonb),
+  public.app_set_calorie_goal(jsonb) to authenticated;
+create or replace function public.app_health(jsonb default '{}') returns jsonb
+language sql stable set search_path = public set timezone to 'UTC' as $$
+  select jsonb_build_object('ok', true, 'time', now(), 'schema', 10)
+$$;
 notify pgrst, 'reload schema';
 select '設定完成 🎉 回到說明文件做第 3 步' as "小倆口";
 commit;

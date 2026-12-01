@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
@@ -230,6 +231,111 @@ class PetRemoteTest {
         assertEquals(Errors.CATS_OUTDATED, e.message)
         assertEquals(RemoteRepository.CATS_SCHEMA - 1, r.state.value.dbSchema)
         assertEquals(Errors.CATS_OUTDATED_CODE, Errors.from(404, """{"code":"PGRST202","message":"Could not find the function public.app_update_pet(jsonb) in the schema cache"}""").code)
+    }
+
+    private val dog = """{"name":"柴臘","coat":"shiba","coat2":"dachshund","species":"dog","fullness":52,"happiness":64,"cleanliness":80,"xp":64,""" +
+        """"streak":5,"lastFedOn":"2026-11-29","bonusOn":null,"adoptedBy":"u-1","adoptedAt":"2026-11-25T10:00:00+00:00","updatedAt":"2026-11-30T02:00:00+00:00"}"""
+    private fun dogPayload(p: String? = dog, result: String? = null) =
+        """{"pet":${p ?: "null"},"species":"dog","today":{"feeds":0,"plays":0,"pets":0,"treats":0},"events":[]${result?.let { ",\"result\":$it" }.orEmpty()}}"""
+
+    /** schema 10：貓和狗一次載入；照顧、領養、換品種都帶 species */
+    @Test fun loadsAndCaresForTheDog() = runBlocking<Unit> {
+        rpc("app_pets") { """{"cat":${payload()},"dog":${dogPayload(null)}}""" }
+        rpc("app_adopt_pet") { dogPayload() }
+        rpc("app_pet_action") { dogPayload(dog.replace("\"xp\":64", "\"xp\":72"), """{"xp":8,"bonus":false,"streakBonus":false,"grewTo":null}""") }
+        rpc("app_update_pet") { dogPayload(dog.replace("\"coat2\":\"dachshund\"", "\"coat2\":null")) }
+        rpc("app_calories") { """{"items":[],"goals":[]}""" }
+        val r = repo(RemoteRepository.DOGS_SCHEMA)
+        assertTrue(r.state.value.dogsReady)
+        assertTrue(calls("app_pet").isEmpty())
+        assertEquals("麻糬", r.state.value.pet!!.pet!!.name)
+        assertNull("還沒養狗", r.state.value.dog!!.pet)
+        fails("invalid_input") { r.adoptPet("柴臘", "shiba", Pet.Species.DOG, "shiba") }
+        r.adoptPet("柴臘", "shiba", Pet.Species.DOG, "dachshund")
+        assertEquals("""{"species":"dog","name":"柴臘","coat":"shiba","coat2":"dachshund"}""", calls("app_adopt_pet").single().json.toString())
+        assertEquals("柴犬 × 臘腸犬", r.state.value.dog!!.pet!!.kindLabel)
+        assertEquals("小貓還在", "麻糬", r.state.value.pet!!.pet!!.name)
+        assertEquals(8, r.petAction("play", "walk", Pet.Species.DOG).xp)
+        assertEquals("""{"species":"dog","action":"play","item":"walk"}""", calls("app_pet_action").last().json.toString())
+        assertEquals(72, r.state.value.dog!!.pet!!.xp)
+        // 換回純種：coat2 送 null
+        r.editPet("柴臘", "shiba", Pet.Species.DOG, null)
+        assertEquals("""{"species":"dog","name":"柴臘","coat":"shiba","coat2":null}""", calls("app_update_pet").single().json.toString())
+        assertNull(r.state.value.dog!!.pet!!.coat2)
+        assertEquals("pet/dog", RemoteRepository.routeFor("pet", kotlinx.serialization.json.buildJsonObject { put("species", "dog") }))
+        assertEquals("pet", RemoteRepository.routeFor("pet", kotlinx.serialization.json.buildJsonObject { put("species", "cat") }))
+    }
+
+    /** 資料庫說是 schema 9（還沒有狗狗）：只載入小貓，狗狗和卡路里都先擋下來，不會被舊的資料庫當成小貓 */
+    @Test fun dogsNeedTheUpgrade() = runBlocking<Unit> {
+        rpc("app_pet") { payload() }
+        rpc("app_pet_action") { payload() }
+        val r = repo(RemoteRepository.CATS_SCHEMA)
+        assertTrue(r.state.value.newFeaturesOutdated)
+        assertFalse(r.state.value.dogsReady)
+        // 一開始還不知道版本時試過一次 app_pets（找不到就退回只有小貓），知道版本之後就不問了
+        val asked = calls("app_pets").size
+        r.refreshAll()
+        settle()
+        assertEquals(asked, calls("app_pets").size)
+        assertNull(r.state.value.dog)
+        fails(Errors.NEW_OUTDATED_CODE) { r.petAction("pet", null, Pet.Species.DOG) }
+        fails(Errors.NEW_OUTDATED_CODE) { r.adoptPet("柴臘", "shiba", Pet.Species.DOG) }
+        assertTrue(calls("app_pet_action").isEmpty())
+        fails(Errors.NEW_OUTDATED_CODE) { r.addCalorie(java.time.LocalDate.of(2026, 11, 30), "lunch", "便當", 700) }
+        r.loadCalories(java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2026, 11, 30))
+        assertTrue(calls("app_calories").isEmpty())
+    }
+
+    /** 版本說是 10，可是 app_pets 找不到（只跑了一半之類的）：退回只載入小貓，記下資料庫還是舊的 */
+    @Test fun missingDogFunctionFallsBack() = runBlocking<Unit> {
+        rpc("app_pet") { payload() }
+        val r = repo(RemoteRepository.DOGS_SCHEMA)
+        assertEquals("麻糬", r.state.value.pet!!.pet!!.name)
+        assertNull(r.state.value.dog)
+        assertEquals(RemoteRepository.DOGS_SCHEMA - 1, r.state.value.dbSchema)
+        assertEquals(Errors.NEW_OUTDATED_CODE, Errors.from(404, """{"code":"PGRST202","message":"Could not find the function public.app_add_calorie(jsonb) in the schema cache"}""").code)
+        assertEquals("你們已經有一隻狗狗了", Errors.from(400, """{"code":"P0001","message":"pet_exists","details":"你們已經有一隻狗狗了","hint":null}""").message)
+    }
+
+    /** 卡路里：載入一段期間、記一筆、刪掉、設定和拿掉目標 */
+    @Test fun calories() = runBlocking<Unit> {
+        rpc("app_pets") { """{"cat":${payload()},"dog":${dogPayload(null)}}""" }
+        val items = """[{"id":1,"userId":"u-1","day":"2026-11-30","meal":"breakfast","name":"蛋餅","kcal":260,"createdAt":"2026-11-30T00:10:00+00:00"},""" +
+            """{"id":2,"userId":"u-2","day":"2026-11-30","meal":"lunch","name":"雞肉飯","kcal":300,"createdAt":"2026-11-30T04:10:00+00:00"}]"""
+        rpc("app_calories") { """{"items":$items,"goals":[{"userId":"u-1","fromDay":"2026-11-01","kcal":1800},{"userId":"u-2","fromDay":"2026-11-20","kcal":1600}]}""" }
+        rpc("app_add_calorie") { """{"id":3,"userId":"u-1","day":"2026-11-30","meal":"lunch","name":"牛肉麵","kcal":650}""" }
+        rpc("app_delete_calorie") { """{"ok":true}""" }
+        rpc("app_set_calorie_goal") { """{"goals":[{"userId":"u-1","fromDay":"2026-11-01","kcal":1800},{"userId":"u-1","fromDay":"2026-11-30","kcal":1500}]}""" }
+        val r = repo(RemoteRepository.CALORIES_SCHEMA)
+        val day = java.time.LocalDate.of(2026, 11, 30)
+        r.loadCalories(java.time.LocalDate.of(2026, 10, 26), java.time.LocalDate.of(2026, 12, 6))
+        assertEquals("""{"from":"2026-10-26","to":"2026-12-06"}""", calls("app_calories").last().json.toString())
+        val s = r.state.value
+        assertEquals(listOf("蛋餅"), s.caloriesOn("u-1", day).map { it.name })
+        assertEquals(listOf("雞肉飯"), s.caloriesOn("u-2", day).map { it.name })
+        assertEquals(1800, s.calorieGoal("u-1", day))
+        assertEquals(1600, s.calorieGoal("u-2", day))
+        assertNull("目標以前沒有", s.calorieGoal("u-2", java.time.LocalDate.of(2026, 11, 19)))
+
+        fails("invalid_input") { r.addCalorie(day, "lunch", "  ", 650) }
+        r.addCalorie(day, "lunch", " 牛肉麵 ", 650)
+        assertEquals("""{"day":"2026-11-30","meal":"lunch","name":"牛肉麵","kcal":650}""", calls("app_add_calorie").single().json.toString())
+        assertEquals(listOf("蛋餅", "牛肉麵"), r.state.value.caloriesOn("u-1", day).map { it.name })
+        r.deleteCalorie(1)
+        assertEquals("""{"id":1}""", calls("app_delete_calorie").single().json.toString())
+        assertEquals(listOf("牛肉麵"), r.state.value.caloriesOn("u-1", day).map { it.name })
+
+        fails("invalid_input") { r.setCalorieGoal(day, 500) }
+        r.setCalorieGoal(day, 1500)
+        assertEquals("""{"day":"2026-11-30","kcal":1500}""", calls("app_set_calorie_goal").last().json.toString())
+        assertEquals(1500, r.state.value.calorieGoal("u-1", day))
+        assertEquals(1800, r.state.value.calorieGoal("u-1", day.minusDays(1)))
+        assertEquals("對方的目標留著", 1600, r.state.value.calorieGoal("u-2", day))
+        rpc("app_set_calorie_goal") { """{"goals":[{"userId":"u-1","fromDay":"2026-11-01","kcal":1800}]}""" }
+        r.setCalorieGoal(day, null)
+        assertEquals("""{"day":"2026-11-30","kcal":null}""", calls("app_set_calorie_goal").last().json.toString())
+        assertEquals(1800, r.state.value.calorieGoal("u-1", day))
     }
 
     @Test fun notificationsOpenTheCat() {

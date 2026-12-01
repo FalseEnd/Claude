@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import tw.xiaoliangkou.app.core.Cycle
 import tw.xiaoliangkou.app.core.Geo
 import tw.xiaoliangkou.app.core.PaymentParser
+import tw.xiaoliangkou.app.core.Pet
 import java.time.LocalDate
 
 data class LatLng(val lat: Double, val lng: Double)
@@ -50,6 +51,12 @@ data class AppState(
     val myDevice: DeviceStatus? = null,
     /** 一起養的小貓：還沒載入（或沒配對、資料庫還沒有）是 null；載入了但還沒領養是 pet == null */
     val pet: PetResponse? = null,
+    /** 一起養的狗狗：和 [pet] 一樣（資料庫還沒有狗狗時是 null） */
+    val dog: PetResponse? = null,
+    /** 日曆的卡路里：載入過的月份裡，兩個人記的 */
+    val calorieItems: List<CalorieItem> = emptyList(),
+    /** 兩個人每天的目標（從哪天開始多少大卡） */
+    val calorieGoals: List<CalorieGoal> = emptyList(),
     /** 藍牙偵測到對方就在身邊：這次從什麼時候開始（只在這支手機，不上傳；不在身邊是 null） */
     val partnerNearSince: java.time.Instant? = null,
 ) {
@@ -81,6 +88,24 @@ data class AppState(
     fun canPickCoat(c: tw.xiaoliangkou.app.core.Pet.Coat) = c.since == 0 || (!schemaOutdated && (dbSchema ?: c.since) >= c.since)
     /** 可以養小貓；還不知道版本時先當作可以，載入失敗會再說 */
     val petReady get() = !schemaOutdated && (dbSchema ?: RemoteRepository.PET_SCHEMA) >= RemoteRepository.PET_SCHEMA
+    /** 資料庫還沒有狗狗和卡路里（schema 10 以前）：其他功能照樣能用，再跑一次 upgrade-v2.sql 就好 */
+    val newFeaturesOutdated get() = !schemaOutdated && dbSchema != null && dbSchema < RemoteRepository.DOGS_SCHEMA
+    /** 可以養狗狗；還不知道版本時先當作可以，載入失敗會再說 */
+    val dogsReady get() = petReady && (dbSchema ?: RemoteRepository.DOGS_SCHEMA) >= RemoteRepository.DOGS_SCHEMA
+    /** 可以記卡路里；還不知道版本時先當作可以 */
+    val caloriesReady get() = !schemaOutdated && (dbSchema ?: RemoteRepository.CALORIES_SCHEMA) >= RemoteRepository.CALORIES_SCHEMA
+    /** 這隻（貓或狗）：還沒載入是 null */
+    fun petOf(species: tw.xiaoliangkou.app.core.Pet.Species) = if (species == tw.xiaoliangkou.app.core.Pet.Species.DOG) dog else pet
+
+    /** 某個人某一天記的卡路里（先記的在前） */
+    fun caloriesOn(userId: String?, date: LocalDate): List<CalorieItem> = date.toString().let { d ->
+        calorieItems.filter { it.userId == userId && it.day == d }
+    }
+    /** 某個人那天的目標：那天以前最近設的；沒設過是 null */
+    fun calorieGoal(userId: String?, date: LocalDate): Int? = date.toString().let { d ->
+        calorieGoals.filter { it.userId == userId && it.fromDay <= d }.maxByOrNull { it.fromDay }?.kcal
+    }
+
     /** 兩個人共用的 GIPHY API key，還沒設定是 null */
     val giphyKey get() = couple?.giphyKey?.takeIf { it.isNotBlank() }
 
@@ -159,6 +184,20 @@ object Limits {
         if (body.length > MEMO_BODY) fail("內容最多 $MEMO_BODY 字")
         if (media.size > MEDIA) fail("照片和語音最多 $MEDIA 個")
         if (color !in Memo.COLORS) fail("顏色不正確")
+    }
+
+    /** 記一筆卡路里（和資料庫一樣：名字 1～30 字、1～5000 大卡） */
+    fun calorie(meal: String, name: String, kcal: Int) {
+        if (tw.xiaoliangkou.app.core.Calories.meals.none { it.key == meal }) fail("要選是哪一餐")
+        if (name.isBlank()) fail("寫一下吃了什麼吧")
+        if (tw.xiaoliangkou.app.core.Calories.nameLength(name) > tw.xiaoliangkou.app.core.Calories.NAME_MAX) fail("名稱最多 ${tw.xiaoliangkou.app.core.Calories.NAME_MAX} 字")
+        if (kcal !in 1..tw.xiaoliangkou.app.core.Calories.ITEM_MAX) fail("熱量要在 1～${tw.xiaoliangkou.app.core.Calories.ITEM_MAX} 大卡之間")
+    }
+
+    fun calorieGoal(kcal: Int?) {
+        if (kcal != null && kcal !in tw.xiaoliangkou.app.core.Calories.GOAL_MIN..tw.xiaoliangkou.app.core.Calories.GOAL_MAX) {
+            fail("目標要在 ${tw.xiaoliangkou.app.core.Calories.GOAL_MIN}～${tw.xiaoliangkou.app.core.Calories.GOAL_MAX} 大卡之間")
+        }
     }
 
     fun file(bytes: ByteArray) {
@@ -245,13 +284,25 @@ interface CoupleRepository {
     suspend fun saveMemo(id: String?, title: String, body: String, media: List<MediaItem>, shared: Boolean, pinned: Boolean, color: String)
     suspend fun deleteMemo(id: String)
 
-    // 一起養的小貓（一對情侶一隻，兩個人都能照顧）
-    /** 領養：[coat] 是 [tw.xiaoliangkou.app.core.Pet.coats] 的 key */
-    suspend fun adoptPet(name: String, coat: String)
-    /** 改名字、換品種（[coat] 和原本一樣就只改名字） */
-    suspend fun editPet(name: String, coat: String)
+    // 一起養的小貓和狗狗（一對情侶各一隻，兩個人都能照顧）
+    /**
+     * 領養：貓的 [coat] 是 [tw.xiaoliangkou.app.core.Pet.coats] 的 key；狗的是 [tw.xiaoliangkou.app.core.Pet.dogBreeds]，
+     * [coat2] 是混到的另一種（純種是 null）
+     */
+    suspend fun adoptPet(name: String, coat: String, species: Pet.Species = Pet.Species.CAT, coat2: String? = null)
+    /** 改名字、換品種（品種和原本一樣就只改名字） */
+    suspend fun editPet(name: String, coat: String, species: Pet.Species = Pet.Species.CAT, coat2: String? = null)
     /** 照顧一次：[action] 是 feed、play、pet、bath、brush，餵食、陪玩要選 [item]；回傳得到的成長值、獎勵、有沒有長大 */
-    suspend fun petAction(action: String, item: String?): PetResult
+    suspend fun petAction(action: String, item: String?, species: Pet.Species = Pet.Species.CAT): PetResult
+
+    // 日曆的卡路里
+    /** 載入 [from]～[to]（最多 62 天）兩個人記的和目標 */
+    suspend fun loadCalories(from: LocalDate, to: LocalDate)
+    /** 記一筆：[meal] 是 breakfast、lunch、dinner、snack */
+    suspend fun addCalorie(day: LocalDate, meal: String, name: String, kcal: Int)
+    suspend fun deleteCalorie(id: Long)
+    /** 從 [day] 開始的目標；null 是拿掉這天設的 */
+    suspend fun setCalorieGoal(day: LocalDate, kcal: Int?)
 
     // 照片與語音
     /** 上傳照片或語音，回傳要存進 media 的 MediaItem（path 依 shared 放在 c/<couple>/ 或 u/<我>/） */

@@ -112,11 +112,18 @@ class Api(private val rest: RestService, private val storage: StorageService? = 
 
     // 一起養的小貓
     suspend fun pet(): PetResponse = call("app_pet")
+    suspend fun pets(): PetsResponse = call("app_pets")
     suspend fun adoptPet(body: JsonObject): PetResponse = call("app_adopt_pet", body)
     suspend fun renamePet(body: JsonObject): PetResponse = call("app_rename_pet", body)
     /** 改名字和品種（schema 9 起才有） */
     suspend fun updatePet(body: JsonObject): PetResponse = call("app_update_pet", body)
     suspend fun petAction(body: JsonObject): PetResponse = call("app_pet_action", body)
+
+    // 日曆的卡路里（schema 10 起才有）
+    suspend fun calories(from: String, to: String): CalorieResponse = call("app_calories", buildJsonObject { put("from", from); put("to", to) })
+    suspend fun addCalorie(body: JsonObject): CalorieItem = call("app_add_calorie", body)
+    suspend fun deleteCalorie(id: Long): JsonObject = call("app_delete_calorie", buildJsonObject { put("id", id) })
+    suspend fun setCalorieGoal(body: JsonObject): CalorieResponse = call("app_set_calorie_goal", body)
 
     /** 上傳到 media bucket（檔名都是新的 uuid，不覆寫） */
     suspend fun uploadMedia(path: String, mime: String, bytes: ByteArray) {
@@ -196,6 +203,8 @@ object Errors {
     const val PET_OUTDATED_CODE = "pet_outdated"
     const val CATS_OUTDATED = "資料庫還沒有新的貓咪品種：請到 Supabase 的 SQL Editor 再執行一次 upgrade-v2.sql（說明在「我的 › Supabase 與帳號」）"
     const val CATS_OUTDATED_CODE = "cats_outdated"
+    const val NEW_OUTDATED = "資料庫還沒有狗狗和卡路里：請到 Supabase 的 SQL Editor 再執行一次 upgrade-v2.sql（說明在「我的 › Supabase 與帳號」）"
+    const val NEW_OUTDATED_CODE = "v10_outdated"
 
     /** 2026-10 新增的函式：找不到代表還沒執行 upgrade-v2.sql，不是整個 setup.sql 沒跑 */
     val V2_FUNCTIONS = setOf(
@@ -206,6 +215,8 @@ object Errors {
     )
     /** 2026-10 底的小貓（schema 7）：找不到代表 upgrade-v2.sql 是舊的，再跑一次就好 */
     val PET_FUNCTIONS = setOf("app_pet", "app_adopt_pet", "app_rename_pet", "app_pet_action")
+    /** 2026-11 的狗狗和卡路里（schema 10）：找不到代表 upgrade-v2.sql 是舊的，再跑一次就好 */
+    val NEW_FUNCTIONS = setOf("app_pets", "app_calories", "app_add_calorie", "app_delete_calorie", "app_set_calorie_goal")
     private val FUNCTION_NAME = Regex("""public\.(\w+)""")
 
     // 資料庫函式丟出的錯誤代碼（raise exception '<code>'）
@@ -231,6 +242,7 @@ object Errors {
         "pet_hungry" to "牠肚子太餓了，先餵牠吃點東西",
         "pet_clean" to "牠已經很乾淨了",
         "pet_treats" to "小魚乾今天給太多了，明天再給",
+        "calorie_limit" to "這天記太多筆了",
     )
 
     private val INVALID_INPUT = setOf("23502", "23514", "22P02", "22007", "22008", "22003", "22023", "2201B")
@@ -248,7 +260,9 @@ object Errors {
             // raise exception '<code>'（P0001），或 using errcode = 'PT404' 這類指定 HTTP 狀態的
             code == "P0001" || code?.startsWith("PT") == true -> {
                 val c = message ?: "error"
-                AppException(DB_MESSAGES[c] ?: c, c, status)
+                // 小貓、狗狗的錯誤：資料庫的 detail 會說是哪一隻（你們已經有一隻狗狗了、肉乾今天給太多了）
+                val detail = str("details")?.takeIf { it.isNotBlank() && (c.startsWith("pet_") || c.startsWith("calorie_")) }
+                AppException(detail ?: DB_MESSAGES[c] ?: c, c, status)
             }
             // 沒有登入（anon）呼叫只開放給登入者的函式
             code == "42501" && status == 401 -> AppException(RELOGIN, "not_authenticated", status)
@@ -258,6 +272,8 @@ object Errors {
             code in INVALID_INPUT -> AppException("輸入的資料格式不正確", "invalid_input", status)
             code == "PGRST202" && FUNCTION_NAME.find(message.orEmpty())?.groupValues?.get(1) in PET_FUNCTIONS ->
                 AppException(PET_OUTDATED, PET_OUTDATED_CODE, status)
+            code == "PGRST202" && FUNCTION_NAME.find(message.orEmpty())?.groupValues?.get(1) in NEW_FUNCTIONS ->
+                AppException(NEW_OUTDATED, NEW_OUTDATED_CODE, status)
             // 0.3.1 多的品種（app_update_pet）：還有小貓，只是要再更新一次資料庫才能換品種
             code == "PGRST202" && FUNCTION_NAME.find(message.orEmpty())?.groupValues?.get(1) == "app_update_pet" ->
                 AppException(CATS_OUTDATED, CATS_OUTDATED_CODE, status)
