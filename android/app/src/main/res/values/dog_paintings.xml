@@ -1,0 +1,56 @@
+<resources>
+    <array name="dog_stand">
+        <item>@drawable/dog_stand_shiba</item>
+        <item>@drawable/dog_stand_dachshund</item>
+        <item>@drawable/dog_stand_corgi</item>
+        <item>@drawable/dog_stand_golden</item>
+        <item>@drawable/dog_stand_labrador</item>
+        <item>@drawable/dog_stand_pomeranian</item>
+        <item>@drawable/dog_stand_poodle</item>
+        <item>@drawable/dog_stand_frenchie</item>
+        <item>@drawable/dog_stand_husky</item>
+        <item>@drawable/dog_stand_formosan</item>
+        <item>@drawable/dog_stand_chihuahua</item>
+        <item>@drawable/dog_stand_border</item>
+        <item>@drawable/dog_stand_maltese</item>
+        <item>@drawable/dog_stand_schnauzer</item>
+        <item>@drawable/dog_stand_beagle</item>
+        <item>@drawable/dog_stand_doodle</item>
+    </array>
+    <array name="dog_sleep">
+        <item>@drawable/dog_sleep_shiba</item>
+        <item>@drawable/dog_sleep_dachshund</item>
+        <item>@drawable/dog_sleep_corgi</item>
+        <item>@drawable/dog_sleep_golden</item>
+        <item>@drawable/dog_sleep_labrador</item>
+        <item>@drawable/dog_sleep_pomeranian</item>
+        <item>@drawable/dog_sleep_poodle</item>
+        <item>@drawable/dog_sleep_frenchie</item>
+        <item>@drawable/dog_sleep_husky</item>
+        <item>@drawable/dog_sleep_formosan</item>
+        <item>@drawable/dog_sleep_chihuahua</item>
+        <item>@drawable/dog_sleep_border</item>
+        <item>@drawable/dog_sleep_maltese</item>
+        <item>@drawable/dog_sleep_schnauzer</item>
+        <item>@drawable/dog_sleep_beagle</item>
+        <item>@drawable/dog_sleep_doodle</item>
+    </array>
+    <array name="dog_meal">
+        <item>@drawable/dog_meal_shiba</item>
+        <item>@drawable/dog_meal_dachshund</item>
+        <item>@drawable/dog_meal_corgi</item>
+        <item>@drawable/dog_meal_golden</item>
+        <item>@drawable/dog_meal_labrador</item>
+        <item>@drawable/dog_meal_pomeranian</item>
+        <item>@drawable/dog_meal_poodle</item>
+        <item>@drawable/dog_meal_frenchie</item>
+        <item>@drawable/dog_meal_husky</item>
+        <item>@drawable/dog_meal_formosan</item>
+        <item>@drawable/dog_meal_chihuahua</item>
+        <item>@drawable/dog_meal_border</item>
+        <item>@drawable/dog_meal_maltese</item>
+        <item>@drawable/dog_meal_schnauzer</item>
+        <item>@drawable/dog_meal_beagle</item>
+        <item>@drawable/dog_meal_doodle</item>
+    </array>
+</resources>
