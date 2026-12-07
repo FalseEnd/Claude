@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import tw.xiaoliangkou.app.R
 import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** 各姿勢都以同一條腳掌基線對齊；臉的位置則依插畫構圖決定。 */
 internal enum class CatDrawing(val resource: Int, val mouth: Offset) {
@@ -47,7 +46,8 @@ internal object CatBitmaps {
     }
 }
 
-internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, cell: Int) {
+internal class PaintedCat(val drawing: CatDrawing, private val resources: Resources, private val cell: Int) {
+    private val bitmap = CatBitmaps.get(resources, drawing, cell)
     private val grid = PoseMorph.GRID
     private val vertices = FloatArray((grid + 1) * (grid + 1) * 2)
     private val destination = RectF()
@@ -56,27 +56,57 @@ internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, c
     private val eyeY = if (cell == 12) .344f else .362f
     private val eyeCenter = if (cell == 14) .473f else .453f
 
+    // The sprites contain different amounts of transparent margin. Measure the painted
+    // extent on the deformed mesh so switching the texture keeps the same ground line,
+    // centre and apparent size, even when a rear leg or a tail is extended.
+    private val outline by lazy {
+        val stride = grid + 1
+        val solid = BooleanArray(stride * stride) { i ->
+            val x = (i % stride * (bitmap.width - 1)) / grid
+            val y = (i / stride * (bitmap.height - 1)) / grid
+            bitmap.getPixel(x, y) ushr 24 >= 96
+        }
+        solid.indices.filter { i ->
+            solid[i] && (i % stride == 0 || i % stride == grid || i < stride || i >= solid.size - stride ||
+                !solid[i - 1] || !solid[i + 1] || !solid[i - stride] || !solid[i + stride])
+        }.map { it * 2 }.toIntArray()
+    }
+    private val paintedBounds = RectF()
+
+    private fun measureBounds() {
+        val first = outline.first()
+        paintedBounds.set(vertices[first], vertices[first + 1], vertices[first], vertices[first + 1])
+        for (i in outline) paintedBounds.union(vertices[i], vertices[i + 1])
+    }
+
     fun draw(
-        scope: DrawScope, left: Float, top: Float, side: Float, pose: CatPose, opacity: Float,
-        morphTarget: CatDrawing? = null, morphAmount: Float = 0f,
+        scope: DrawScope, left: Float, top: Float, side: Float, pose: CatPose,
+        towards: PaintedCat?, amount: Float,
     ) = with(scope) {
-        if (opacity <= 0f) return@with
-        paint.alpha = (opacity * 255).roundToInt()
-        val morphing = morphAmount > 0f && morphTarget != null && morphTarget != drawing
-        if (!morphing && (drawing == CatDrawing.SLEEPING || pose == neutral)) {
+        if (amount == 0f && (drawing == CatDrawing.SLEEPING || pose == neutral)) {
             destination.set(left, top, left + side, top + side)
             drawIntoCanvas { it.nativeCanvas.drawBitmap(bitmap, null, destination, paint) }
             return@with
         }
-        if (drawing == CatDrawing.PLAYING) {
-            setPlayingVertices(left, top, side, pose)
-        } else {
-            setBodyVertices(left, top, side, pose)
-        }
-        if (morphing && morphTarget != null) {
-            val shifts = PoseMorph.shifts(drawing, morphTarget, pose.faceRight)
-            val travel = side * morphAmount
-            for (i in vertices.indices) vertices[i] += shifts[i] * travel
+        setVertices(left, top, side, pose)
+        if (towards != null && amount > 0f) {
+            towards.setVertices(left, top, side, pose)
+            measureBounds()
+            towards.measureBounds()
+            val end = towards.paintedBounds
+            val x = paintedBounds.left + amount * (end.left - paintedBounds.left)
+            val floor = paintedBounds.bottom + amount * (end.bottom - paintedBounds.bottom)
+            val width = paintedBounds.width() + amount * (end.width() - paintedBounds.width())
+            val height = paintedBounds.height() + amount * (end.height() - paintedBounds.height())
+            PoseMorph.between(resources, cell, drawing, towards.drawing, pose.faceRight)
+                .move(vertices, towards.vertices, amount)
+            measureBounds()
+            val sx = width / paintedBounds.width()
+            val sy = height / paintedBounds.height()
+            for (i in vertices.indices step 2) {
+                vertices[i] = x + (vertices[i] - paintedBounds.left) * sx
+                vertices[i + 1] = floor + (vertices[i + 1] - paintedBounds.bottom) * sy
+            }
         }
         drawIntoCanvas { it.nativeCanvas.drawBitmapMesh(bitmap, grid, grid, vertices, 0, null, 0, paint) }
         if (pose.lick > .04f && (drawing == CatDrawing.GROOMING || drawing == CatDrawing.SITTING)) {
@@ -93,9 +123,14 @@ internal class PaintedCat(val drawing: CatDrawing, private val bitmap: Bitmap, c
                 return topValue + (bottom - topValue) * (v - row)
             }
             val amount = pose.lick
-            drawOval(Color(0xFFCC827C).copy(alpha = opacity * amount),
+            drawOval(Color(0xFFCC827C).copy(alpha = amount),
                 Offset(at(0) - .012f * side, at(1) - .007f * side), Size(side * .024f, side * (.008f + .032f * amount)))
         }
+    }
+
+    private fun setVertices(left: Float, top: Float, side: Float, pose: CatPose) {
+        if (drawing == CatDrawing.PLAYING) setPlayingVertices(left, top, side, pose)
+        else setBodyVertices(left, top, side, pose)
     }
 
     private fun setBodyVertices(left: Float, top: Float, side: Float, pose: CatPose) {

@@ -78,9 +78,39 @@ private fun Float.ramp(from: Float, to: Float): Float {
 private fun Float.hold(start: Float, ready: Float, release: Float, finish: Float) =
     ramp(start, ready) * (1f - ramp(release, finish))
 
-private fun Float.hop(start: Float, land: Float): Float {
-    val airborne = ((this - start) / (land - start)).coerceIn(0f, 1f)
-    return 4f * airborne * (1f - airborne)
+private class Jump(val takeoff: Float, val landing: Float) {
+    fun height(time: Float): Float {
+        val airborne = ((time - takeoff) / (landing - takeoff)).coerceIn(0f, 1f)
+        return 4f * airborne * (1f - airborne)
+    }
+}
+
+private val pounce = Jump(.27f, .45f)
+private val firstBound = Jump(.15f, .255f)
+private val secondBound = Jump(.55f, .65f)
+private val lastBound = Jump(.735f, .815f)
+private val pounces = listOf(pounce)
+private val chaseBounds = listOf(firstBound, secondBound, lastBound)
+
+/** A new request may finish a jump already underway, but cannot start another one. */
+internal fun CatMotion.releaseTime(time: Float, coast: Float): Float {
+    val jumps = when (this) {
+        CatMotion.WAND -> pounces
+        CatMotion.LASER -> chaseBounds
+        else -> emptyList()
+    }
+    for (jump in jumps) {
+        if (time < jump.takeoff) return minOf(time + coast, jump.takeoff)
+        if (time < jump.landing) return jump.landing
+    }
+    return (time + coast).coerceAtMost(1f)
+}
+
+/** Horizontal travel has a fixed landing spot even after several interrupted or repeated jumps. */
+internal fun CatMotion.originWeight(time: Float): Float = when (this) {
+    CatMotion.WAND -> 1f - time.ramp(pounce.takeoff, pounce.landing)
+    CatMotion.LASER -> 1f - time.ramp(.105f, .43f)
+    else -> 1f
 }
 
 private fun eatingPose(time: Float): CatPose {
@@ -104,19 +134,19 @@ private fun eatingPose(time: Float): CatPose {
 }
 
 private fun pouncingPose(time: Float): CatPose {
-    val windUp = time.hold(.02f, .17f, .22f, .34f)
-    val launch = time.hold(.18f, .34f, .62f, .86f)
-    val jump = time.hop(.26f, .62f)
-    val reach = time.hold(.27f, .39f, .48f, .63f)
-    val landing = time.hold(.56f, .67f, .70f, .85f)
-    val lean = time.hold(.17f, .48f, .66f, .98f)
+    val windUp = time.hold(.045f, .19f, .23f, .29f)
+    val launch = time.hold(.21f, .31f, .43f, .63f)
+    val jump = pounce.height(time)
+    val reach = time.hold(.27f, .345f, .39f, .47f)
+    val landing = time.hold(.425f, .48f, .51f, .66f)
+    val lean = time.hold(.17f, .35f, .52f, .77f)
     return CatPose(
-        drawingBlend = time.hold(.13f, .34f, .61f, .86f),
+        drawingBlend = time.hold(.13f, .30f, .46f, .73f),
         faceRight = true,
         stride = launch - 1.86f * reach - .5f * landing,
         kick = 1.30f * jump - .73f * landing,
-        x = .095f * lean,
-        lift = .20f * jump,
+        x = .095f * time.ramp(pounce.takeoff, pounce.landing),
+        lift = .17f * jump,
         squash = .18f * windUp - .04f * jump + .16f * landing,
         tilt = 8f * jump - 5.5f * landing,
         headX = .049f * reach,
@@ -138,21 +168,20 @@ private fun chasingPose(time: Float): CatPose {
     val pivot = time.hold(.33f, turnTime, turnTime, .58f)
     val crouch = time.hold(.025f, .17f, .79f, .985f)
     val moving = time.hold(.05f, .17f, .32f, .46f) + time.hold(.49f, .59f, .78f, .92f)
-    val travel = .21f * time.ramp(.105f, .43f) - .24f * time.ramp(.49f, .84f)
-    val recenter = .03f * time.ramp(.84f, 1f)
+    val travel = .21f * time.ramp(.105f, .43f) - .21f * time.ramp(.49f, .84f)
     val target = .36f * time.ramp(.03f, .27f) - .72f * time.ramp(.36f, .73f) +
         .36f * time.ramp(.85f, 1f)
     val stride = sin(2 * PI * ((time - .10f) * 4.1f)).toFloat()
     val hind = sin(2 * PI * ((time - .145f) * 4.1f)).toFloat()
-    val bound = time.hop(.13f, .32f) + time.hop(.55f, .70f) + .54f * time.hop(.73f, .83f)
-    val watch = (target - travel - recenter).coerceIn(-.22f, .22f)
+    val bound = firstBound.height(time) + secondBound.height(time) + .54f * lastBound.height(time)
+    val watch = (target - travel).coerceIn(-.22f, .22f)
     val brake = time.hold(.29f, .38f, .43f, .50f) + time.hold(.77f, .84f, .86f, .95f)
     return CatPose(
         drawingBlend = time.hold(.045f, .20f, .77f, .97f) * (1f - pivot),
         faceRight = time < turnTime,
         stride = moving * stride,
         kick = moving * hind,
-        x = travel + recenter,
+        x = travel,
         lift = .045f * bound,
         squash = .12f * crouch + .115f * pivot + .052f * brake,
         tilt = 26f * watch * crouch,

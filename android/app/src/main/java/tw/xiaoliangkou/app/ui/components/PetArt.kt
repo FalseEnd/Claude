@@ -11,6 +11,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -35,7 +37,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import tw.xiaoliangkou.app.core.Pet
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 import kotlin.math.PI
 import kotlin.math.abs
@@ -68,11 +74,12 @@ fun catFaceFor(prop: String?): CatFace? = when (prop) {
  * 長大、照顧道具和心情提示疊在插圖周圍；[animated] 為 false 時，品種清單完全靜止。
  */
 @Composable
-fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifier, prop: String? = null, bounce: Int = 0, animated: Boolean = true, autonomous: Boolean = false) {
+fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifier, prop: String? = null,
+    bounce: Int = 0, animated: Boolean = true, autonomous: Boolean = false, onActionFinished: (Int) -> Unit = {}) {
     val resources = LocalContext.current.resources
     val cell = remember(coat) { Pet.coats.indexOfFirst { it.key == coat }.coerceAtLeast(0) }
     val base = if (!animated && face == CatFace.SLEEPING && prop == null) CatDrawing.SLEEPING else CatDrawing.SITTING
-    val cat = remember(resources, cell, base) { PaintedCat(base, CatBitmaps.get(resources, base, cell), cell) }
+    val cat = remember(resources, cell, base) { PaintedCat(base, resources, cell) }
     if (!animated) {
         Canvas(modifier.semantics { contentDescription = "${Pet.coat(coat).label}，${face.description()}" }) {
             drawPet(cat, null, null, 0f, stage, face, prop, CatPose(), .25f, 0f)
@@ -80,29 +87,40 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
         return
     }
     var idle by remember(coat, prop, bounce, face, autonomous) { mutableStateOf(CatMotion.REST) }
-    LaunchedEffect(coat, prop, bounce, face, autonomous) {
-        if (autonomous && prop == null && face != CatFace.SLEEPING) {
-            var next = CatMotion.GROOM
-            while (true) {
-                delay(Random.nextLong(4500, 8500))
-                idle = next
-                delay(MOTION_MS.toLong())
-                idle = CatMotion.REST
-                next = if (next == CatMotion.GROOM) CatMotion.STRETCH else CatMotion.GROOM
-            }
+    var nextIdle by remember(coat) { mutableStateOf(CatMotion.GROOM) }
+    LaunchedEffect(coat, prop, bounce, face, autonomous, idle) {
+        if (autonomous && prop == null && face != CatFace.SLEEPING && idle == CatMotion.REST) {
+            delay(Random.nextLong(4500, 8500))
+            idle = nextIdle
+            nextIdle = if (nextIdle == CatMotion.GROOM) CatMotion.STRETCH else CatMotion.GROOM
         }
     }
     val motion = if (prop == null) idle else CatMotion.forProp(prop)
-    val request = PetAction(motion, prop, bounce, sleeping = face == CatFace.SLEEPING && prop == null)
-    var playing by remember(cell) { mutableStateOf(PetPlayback(request, initiallyAsleep = request.sleeping)) }
-    LaunchedEffect(cell, request) {
-        if (request != playing.action) {
-            playing.release()
-            playing = PetPlayback(request)
-        }
-        playing.run()
+    val request by rememberUpdatedState(PetAction(motion, prop, bounce, sleeping = face == CatFace.SLEEPING && prop == null))
+    val finish by rememberUpdatedState { action: PetAction ->
+        if (action.prop != null) onActionFinished(action.sequence)
+        else if (action.motion != CatMotion.REST) idle = CatMotion.REST
     }
-    val action = playing.action
+    var playing by remember(cell) { mutableStateOf(PetPlayback(request, initiallyAsleep = request.sleeping)) }
+    LaunchedEffect(cell) {
+        while (true) {
+            val current = playing
+            coroutineScope {
+                val animation = launch {
+                    current.run()
+                    if (current.action == request) finish(current.action)
+                }
+                snapshotFlow { request }.first { it != current.action }
+                animation.cancelAndJoin()
+            }
+            // Requests arriving during this one landing replace the queued gesture. They
+            // cannot cancel and restart the landing, even if the same toy is tapped repeatedly.
+            current.release()
+            playing = PetPlayback(request, startX = current.plantedX)
+        }
+    }
+    val displayed = playing
+    val action = displayed.action
     val actionDrawing = when {
         action.sleeping -> CatDrawing.SLEEPING
         action.motion == CatMotion.EAT -> CatDrawing.EATING
@@ -112,21 +130,21 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
     }
     val hand = if (action.prop == "pet") ImageBitmap.imageResource(R.drawable.petting_hand) else null
     val actionCat = remember(resources, cell, actionDrawing) {
-        actionDrawing?.let { PaintedCat(it, CatBitmaps.get(resources, it, cell), cell) }
+        actionDrawing?.let { PaintedCat(it, resources, cell) }
     }
     val description = if (motion == CatMotion.REST) face.description() else motion.description
     val transition = rememberInfiniteTransition(label = "illustratedPet")
     val breathe by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(if (face == CatFace.SLEEPING) 3400 else 2400, easing = LinearEasing)), label = "breathe",
+        0f, 1f, infiniteRepeatable(tween(2900, easing = LinearEasing)), label = "breathe",
     )
     val blink by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(6100, easing = LinearEasing)), label = "blink",
     )
     Canvas(modifier.semantics { contentDescription = "${Pet.coat(coat).label}，$description" }) {
-        val t = playing.progress.value
-        val strength = playing.strength.value
+        val t = displayed.progress.value
+        val strength = displayed.strength.value
         val atRest = action.motion == CatMotion.REST
-        var pose = action.motion.pose(t).settled(strength)
+        var pose = displayed.pose()
         if (atRest && !action.sleeping) {
             val closure = (1f - abs(blink - .72f) / .027f).coerceAtLeast(0f)
             if (closure > 0f) pose = pose.copy(eyesClosed = closure)
@@ -135,7 +153,7 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
         val visibleFace = if (action.sleeping) CatFace.SLEEPING else catFaceFor(action.prop) ?: face
         val propAlpha = minOf(t / .08f, (1f - t) / .09f, 1f) * strength
         drawPet(cat, actionCat, hand, blend, stage, visibleFace, action.prop, pose, breathe,
-            if (atRest) breathe else t, propAlpha)
+            if (atRest) breathe else t, propAlpha, anchorX = displayed.anchorX)
 
     }
 }
@@ -161,10 +179,10 @@ internal val STAGE_SCALE = floatArrayOf(0.70f, 0.79f, 0.87f, 0.95f, 1f)
 
 /** 圖集只決定毛色，照顧行為仍由原本的 app 狀態驅動。 */
 private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: ImageBitmap?, blend: Float, stage: Int, face: CatFace,
-    prop: String?, pose: CatPose, breathe: Float, fast: Float, propAlpha: Float = 1f) {
+    prop: String?, pose: CatPose, breathe: Float, fast: Float, propAlpha: Float = 1f, anchorX: Float = 0f) {
     val st = stage.coerceIn(0, 4)
     val side = minOf(size.height, size.width) * STAGE_SCALE[st]
-    val cx = size.width / 2
+    val cx = size.width / 2 + anchorX * side
     val floor = size.height * .93f
     val breath = sin(breathe * 2 * PI).toFloat()
     val jump = pose.lift * side
@@ -184,11 +202,14 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
     translate(left = pose.x * side) {
         rotate(pose.tilt, pivot) {
             scale(1f + breath * .004f + squash * .22f, 1f + breath * .009f - squash, pivot) {
-                val cross = ((blend - .28f) / .44f).coerceIn(0f, 1f)
-                val ink = cross * cross * (3f - 2f * cross)
-                cat.draw(this, left, top, side, pose, 1f - ink * ink, actionCat?.drawing, blend)
-                actionCat?.draw(this, left, top, side, pose, ink, cat.drawing, 1f - blend)
-                if (!sleeping && blend < 1f) withOpacity(1f - blend) {
+                // Only one coat texture is painted. Its geometry follows the same
+                // silhouette on both sides of the change of view.
+                if (actionCat != null && blend >= .5f) {
+                    actionCat.draw(this, left, top, side, pose, cat, 1f - blend)
+                } else {
+                    cat.draw(this, left, top, side, pose, actionCat, blend)
+                }
+                if (!sleeping && blend < .32f) withOpacity(1f - blend / .32f) {
                     val head = c + Offset(side * (pose.headX + .18f * pose.headRoll), side * pose.headY)
                     // 非坐姿時項圈會藏在下巴和胸毛後。
                     accessories(head, r, st, top + side * (.515f + pose.headY * .60f), side * .49f)

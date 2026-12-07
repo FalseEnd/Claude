@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -119,10 +121,10 @@ internal fun stageIndex(xp: Int) = Pet.stageIndex(xp)
 @Composable
 internal fun PetFigure(
     species: Species, coat: String, coat2: String?, stage: Int, face: CatFace, modifier: Modifier = Modifier, prop: String? = null,
-    bounce: Int = 0, animated: Boolean = true, autonomous: Boolean = false,
+    bounce: Int = 0, animated: Boolean = true, autonomous: Boolean = false, onActionFinished: (Int) -> Unit = {},
 ) {
     if (species == Species.DOG) PetDog(coat, coat2, stage, face, modifier, prop, bounce, animated, autonomous)
-    else PetCat(coat, stage, face, modifier, prop, bounce, animated, autonomous)
+    else PetCat(coat, stage, face, modifier, prop, bounce, animated, autonomous, onActionFinished)
 }
 
 /** 照顧之後牠說的話 */
@@ -255,8 +257,8 @@ private fun HomeOnePet(bundle: PetResponse, vm: AppViewModel, open: (String) -> 
     val stage = st.stage
     var bounce by remember { mutableIntStateOf(0) }
     var petting by remember { mutableStateOf(false) }
-    LaunchedEffect(bounce) {
-        if (petting) {
+    LaunchedEffect(sp, bounce) {
+        if (sp == Species.DOG && petting) {
             delay(MOTION_MS.toLong())
             petting = false
         }
@@ -275,7 +277,8 @@ private fun HomeOnePet(bundle: PetResponse, vm: AppViewModel, open: (String) -> 
                     .semantics { contentDescription = "摸摸${pet.name}" },
             ) {
                 PetFigure(sp, pet.coat, pet.coat2, stageIndex(st.xp), if (petting) CatFace.PURRING else catFace(mood), Modifier.fillMaxSize().padding(6.dp),
-                    prop = if (petting) "pet" else null, bounce = bounce, autonomous = true)
+                    prop = if (petting) "pet" else null, bounce = bounce, autonomous = true,
+                    onActionFinished = { if (it == bounce) petting = false })
                 HeartBurstOverlay(hearts)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -341,8 +344,7 @@ fun PetScreen(s: AppState, vm: AppViewModel, back: () -> Unit, open: (String) ->
     var renaming by remember { mutableStateOf(false) }
     val hearts = rememberHeartBurst()
     val listState = rememberLazyListState()
-    // 拿出來的碗、玩具過一下收起來；說的話也是
-    LaunchedEffect(prop, bounce) { if (prop != null) { delay(MOTION_MS.toLong()); prop = null } }
+    LaunchedEffect(sp, prop, bounce) { if (sp == Species.DOG && prop != null) { delay(MOTION_MS.toLong()); prop = null } }
     LaunchedEffect(say, bounce) { if (say != null) { delay(3600); say = null } }
     // 換成另一隻：拿出來的東西、說的話、正在改的都收起來
     LaunchedEffect(sp) { prop = null; say = null; picker = null; renaming = false }
@@ -384,7 +386,11 @@ fun PetScreen(s: AppState, vm: AppViewModel, back: () -> Unit, open: (String) ->
                 bundle == null -> item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { LoadingDots() } }
                 pet == null -> item { key(sp) { if (sp == Species.DOG) AdoptDogCard(s, vm) else AdoptCard(s, vm) } }
                 else -> {
-                    item { PetRoom(pet, s, prop, say, bounce, hearts) { care("pet", null) } }
+                    item {
+                        PetRoom(pet, s, prop, say, bounce, hearts,
+                            onActionFinished = { if (it == bounce) prop = null },
+                            onPet = { care("pet", null) })
+                    }
                     // 按筆：名字和品種的卡片直接換成可以改的（不用對話框，15 種貓排得開）
                     item { if (renaming) EditPetCard(s, pet, vm) { renaming = false } else PetStatusCard(pet, s) { renaming = true } }
                     item { CareCard(pet, bundle, picker, vm.busy, { picker = if (picker == it) null else it }, ::care) }
@@ -430,7 +436,8 @@ private fun SpeciesTabs(s: AppState, selected: Species, onSelect: (Species) -> U
 
 /** 牠的房間：白天有太陽、晚上有月亮和星星；點牠摸摸 */
 @Composable
-private fun PetRoom(pet: PetDto, s: AppState, prop: String?, say: String?, bounce: Int, hearts: tw.xiaoliangkou.app.ui.components.HeartBurstState, onPet: () -> Unit) {
+private fun PetRoom(pet: PetDto, s: AppState, prop: String?, say: String?, bounce: Int,
+    hearts: tw.xiaoliangkou.app.ui.components.HeartBurstState, onActionFinished: (Int) -> Unit, onPet: () -> Unit) {
     val now = rememberNow()
     val st = petState(pet, now)
     val mood = Pet.mood(st, now)
@@ -438,13 +445,18 @@ private fun PetRoom(pet: PetDto, s: AppState, prop: String?, say: String?, bounc
     val night = hour >= 19 || hour < 6
     val face = catFaceFor(prop) ?: catFace(mood)
     val sp = pet.kind
+    // A LazyColumn can remove the room while a toy is out. Discard that interrupted
+    // request so scrolling back into the room doesn't replay a care action.
+    val dismissToy by rememberUpdatedState { if (sp == Species.CAT && prop != null) onActionFinished(bounce) }
+    DisposableEffect(Unit) { onDispose { dismissToy() } }
     Box(
         Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(28.dp))
             .clickable(remember { MutableInteractionSource() }, null, onClick = onPet)
             .semantics { contentDescription = "摸摸${pet.name}" },
     ) {
         RoomBackground(night)
-        PetFigure(sp, pet.coat, pet.coat2, stageIndex(st.xp), face, Modifier.fillMaxSize().padding(top = 70.dp, bottom = 14.dp), prop = prop, bounce = bounce, autonomous = true)
+        PetFigure(sp, pet.coat, pet.coat2, stageIndex(st.xp), face, Modifier.fillMaxSize().padding(top = 70.dp, bottom = 14.dp),
+            prop = prop, bounce = bounce, autonomous = true, onActionFinished = onActionFinished)
         HeartBurstOverlay(hearts)
         // 牠說的話（沒有的話是現在的心情）
         val text = say ?: Pet.moodText(mood, sp)

@@ -1,88 +1,106 @@
 package tw.xiaoliangkou.app.ui.components
 
-import androidx.compose.ui.geometry.Offset
+import android.content.res.Resources
+import android.util.LruCache
+import tw.xiaoliangkou.app.R
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
- * 對齊圖集裡的同一隻貓。座標是每個圖格的比例；左右耳和腳掌依畫面順序排列，
- * 讓朝右撲與朝左撲都能從正面的坐姿起跳。圖格的腳掌共用同一條地面基線。
+ * Each coat has matching horizontal strips through its painted features and outline.
+ * Both coordinates increase along their respective axes. The interpolated outline
+ * therefore stays ordered, including when a crouching cat turns to the right.
  */
-private class Landmarks(
-    leftEar: Offset, rightEar: Offset, eyes: Offset, chin: Offset,
-    shoulder: Offset, rump: Offset, leftPaw: Offset, rightPaw: Offset,
-) {
-    val points = arrayOf(leftEar, rightEar, eyes, chin, shoulder, rump, leftPaw, rightPaw)
-
-    fun mirrored(): Landmarks {
-        fun flip(i: Int) = Offset(1f - points[i].x, points[i].y)
-        return Landmarks(flip(1), flip(0), flip(2), flip(3), flip(4), flip(5), flip(7), flip(6))
-    }
-}
-
 internal object PoseMorph {
     const val GRID = 32
+    const val STRIDE = (GRID + 1) * 2
+    private const val CELL_SIZE = STRIDE * (GRID + 1)
+    private const val COATS = 15
+    private var charts: ShortArray? = null
 
-    private val sitting = Landmarks(
-        Offset(.26f,.10f), Offset(.63f,.10f), Offset(.45f,.36f), Offset(.45f,.49f),
-        Offset(.45f,.55f), Offset(.55f,.71f), Offset(.38f,.85f), Offset(.52f,.85f),
-    )
-    private val eating = Landmarks(
-        Offset(.12f,.47f), Offset(.48f,.47f), Offset(.32f,.79f), Offset(.32f,.88f),
-        Offset(.46f,.50f), Offset(.63f,.39f), Offset(.43f,.81f), Offset(.56f,.81f),
-    )
-    private val grooming = Landmarks(
-        Offset(.40f,.14f), Offset(.74f,.28f), Offset(.48f,.43f), Offset(.46f,.54f),
-        Offset(.51f,.58f), Offset(.53f,.73f), Offset(.42f,.59f), Offset(.59f,.86f),
-    )
-    private val playing = Landmarks(
-        Offset(.32f,.27f), Offset(.39f,.30f), Offset(.24f,.42f), Offset(.24f,.51f),
-        Offset(.40f,.54f), Offset(.68f,.54f), Offset(.10f,.60f), Offset(.33f,.69f),
-    )
-    private val playingRight = playing.mirrored()
-    private val sleeping = Landmarks(
-        Offset(.13f,.62f), Offset(.27f,.44f), Offset(.33f,.71f), Offset(.39f,.79f),
-        Offset(.41f,.65f), Offset(.63f,.60f), Offset(.24f,.83f), Offset(.46f,.82f),
-    )
+    private data class Key(val coat: Int, val source: CatDrawing, val target: CatDrawing, val mirrored: Boolean)
+    private val cache = LruCache<Key, Correspondence>(24)
 
-    private fun marks(drawing: CatDrawing, right: Boolean) = when (drawing) {
-        CatDrawing.SITTING -> sitting
-        CatDrawing.EATING -> eating
-        CatDrawing.GROOMING -> grooming
-        CatDrawing.PLAYING -> if (right) playingRight else playing
-        CatDrawing.SLEEPING -> sleeping
+    @Synchronized
+    fun between(resources: Resources, coat: Int, source: CatDrawing, target: CatDrawing, right: Boolean): Correspondence {
+        val mirror = right && (source == CatDrawing.PLAYING || target == CatDrawing.PLAYING)
+        val key = Key(coat, source, target, mirror)
+        cache.get(key)?.let { return it }
+        val data = charts ?: resources.openRawResource(R.raw.cat_pose_mesh).use { stream ->
+            val shorts = ByteBuffer.wrap(stream.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            ShortArray(CatDrawing.entries.size * COATS * CELL_SIZE).also {
+                require(shorts.remaining() == it.size)
+                shorts.get(it)
+                charts = it
+            }
+        }
+        fun chart(drawing: CatDrawing) = Chart(data, (drawing.ordinal * COATS + coat) * CELL_SIZE)
+        return Correspondence(chart(source), chart(target), mirror).also { cache.put(key, it) }
     }
 
-    private data class Key(val from: CatDrawing, val to: CatDrawing, val right: Boolean)
-    private val cache = mutableMapOf<Key, FloatArray>()
+    internal class Chart(private val data: ShortArray, private val start: Int) {
+        fun x(row: Int, col: Int): Float = value(row * STRIDE + col * 2)
+        fun y(row: Int): Float = value(row * STRIDE + 1)
+        private fun value(index: Int) = (data[start + index].toInt() and 0xffff) / 65535f
+    }
 
-    /** 每一對姿勢的位移場共用於所有毛色，只在第一次遇到時算一次。 */
-    @Synchronized
-    fun shifts(from: CatDrawing, to: CatDrawing, right: Boolean): FloatArray {
-        val mirrored = right && (from == CatDrawing.PLAYING || to == CatDrawing.PLAYING)
-        return cache.getOrPut(Key(from, to, mirrored)) {
-            val a = marks(from, mirrored).points
-            val b = marks(to, mirrored).points
-            val shifts = FloatArray((GRID + 1) * (GRID + 1) * 2)
-            var i = 0
-            for (row in 0..GRID) for (column in 0..GRID) {
-                val x = (if (mirrored && from == CatDrawing.PLAYING) GRID - column else column).toFloat() / GRID
+    /** Sample the other painted pose at the same point on the moving silhouette. */
+    internal class Correspondence(from: Chart, to: Chart, mirrored: Boolean) {
+        private val corners = IntArray(CELL_SIZE / 2)
+        private val fractions = FloatArray(CELL_SIZE)
+
+        init {
+            for (row in 0..GRID) {
                 val y = row.toFloat() / GRID
-                var dx = 0f
-                var dy = 0f
-                var total = 0f
-                for (j in a.indices) {
-                    val ox = x - a[j].x
-                    val oy = y - a[j].y
-                    // 平滑範圍涵蓋相鄰格點，毛皮不會在單一錨點周圍被拉成尖角。
-                    val distance = ox * ox + oy * oy + .004f
-                    val w = 1f / (distance * distance)
-                    dx += (b[j].x - a[j].x) * w
-                    dy += (b[j].y - a[j].y) * w
-                    total += w
+                val band = interval(y) { from.y(it) }
+                val v = (y - from.y(band)) / (from.y(band + 1) - from.y(band))
+                val destY = mix(to.y(band), to.y(band + 1), v) * GRID
+                val destRow = destY.toInt().coerceIn(0, GRID - 1)
+                for (col in 0..GRID) {
+                    val x = col.toFloat() / GRID
+                    fun sourceX(i: Int) = mix(from.x(band, i), from.x(band + 1, i), v)
+                    val column = interval(x, ::sourceX)
+                    val u = (x - sourceX(column)) / (sourceX(column + 1) - sourceX(column))
+                    // UVs stay in the original (left-facing) bitmap; reversed columns
+                    // are matched to the front view when one of the drawings is mirrored.
+                    val first = if (mirrored) GRID - column else column
+                    val next = if (mirrored) first - 1 else first + 1
+                    fun targetX(i: Int) = mix(to.x(band, i), to.x(band + 1, i), v)
+                    val destX = mix(targetX(first), targetX(next), u) * GRID
+                    val destCol = destX.toInt().coerceIn(0, GRID - 1)
+                    val vertex = row * (GRID + 1) + col
+                    corners[vertex] = destRow * STRIDE + destCol * 2
+                    fractions[vertex * 2] = destX - destCol
+                    fractions[vertex * 2 + 1] = destY - destRow
                 }
-                shifts[i++] = dx / total
-                shifts[i++] = dy / total
             }
-            shifts
+        }
+
+        fun move(vertices: FloatArray, target: FloatArray, amount: Float) {
+            for (vertex in corners.indices) {
+                val i = vertex * 2
+                val corner = corners[vertex]
+                val u = fractions[i]
+                val v = fractions[i + 1]
+                for (axis in 0..1) {
+                    val a = corner + axis
+                    val b = a + STRIDE
+                    val atTarget = mix(mix(target[a], target[a + 2], u), mix(target[b], target[b + 2], u), v)
+                    vertices[i + axis] = mix(vertices[i + axis], atTarget, amount)
+                }
+            }
         }
     }
+
+    private inline fun interval(value: Float, at: (Int) -> Float): Int {
+        var low = 0
+        var high = GRID
+        while (high - low > 1) {
+            val mid = (low + high) / 2
+            if (at(mid) <= value) low = mid else high = mid
+        }
+        return low
+    }
+
+    private fun mix(a: Float, b: Float, fraction: Float) = a + (b - a) * fraction
 }
