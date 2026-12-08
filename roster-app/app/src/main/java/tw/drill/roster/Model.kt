@@ -5,9 +5,12 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.UUID
 
-/** 人員、事故類別、工作項目、衛哨時段都用同一種結構：固定 id + 可改的名字。 */
+/**
+ * 人員、事故類別、工作項目、衛哨時段都用同一種結構：固定 id + 可改的名字。
+ * color 只有人員會用：選人時名字的底色（PersonColors 的 key）。
+ */
 @Serializable
-data class Item(val id: String, val name: String)
+data class Item(val id: String, val name: String, val color: String? = null)
 
 /** 一種編組（操課編組、射擊編組…）：自己的項目清單與分配結果。 */
 @Serializable
@@ -15,8 +18,12 @@ data class Roster(
     val id: String,
     val name: String,
     val tasks: List<Item> = emptyList(),
-    /** 人員 id → 項目 id */
+    /** 人員 id → 項目 id（分上下午時是上午） */
     val assign: Map<String, String> = emptyMap(),
+    /** 分上下午：上午、下午各排一次 */
+    val split: Boolean = true,
+    /** 人員 id → 下午的項目 id */
+    val pmAssign: Map<String, String> = emptyMap(),
 )
 
 /** 設定頁可以編輯的清單。 */
@@ -69,6 +76,8 @@ data class AppData(
     val absences: Map<String, String> = emptyMap(),
     /** 衛哨時段 id → 站哨人員 id（一個時段可以多人，一個人也可以站多班） */
     val guard: Map<String, List<String>> = emptyMap(),
+    /** 目前在排下午（只在分上下午的編組有作用） */
+    val pm: Boolean = false,
 
     // ---- 舊版（固定三種編組）留下的欄位，只在讀取舊資料時用，見 migrated() ----
     val mode: String? = null,
@@ -83,7 +92,13 @@ data class AppData(
     val current: Roster? get() = rosters.firstOrNull { it.id == currentId } ?: rosters.firstOrNull()
     val title: String get() = current?.name ?: "編組"
     val tasks: List<Item> get() = current?.tasks.orEmpty()
-    val assign: Map<String, String> get() = current?.assign.orEmpty()
+    /** 這個編組要不要分上下午（沒有項目就不用分）。 */
+    val split: Boolean get() = current?.split == true && tasks.isNotEmpty()
+    val isPm: Boolean get() = split && pm
+    private fun assignOf(pm: Boolean): Map<String, String> =
+        if (split && pm) current?.pmAssign.orEmpty() else current?.assign.orEmpty()
+    /** 目前畫面（全天／上午／下午）的分配。 */
+    val assign: Map<String, String> get() = assignOf(pm)
 
     val present: List<Item> get() = people.filter { it.id !in absences }
     val absentCount: Int get() = people.count { it.id in absences }
@@ -93,9 +108,17 @@ data class AppData(
     fun absentOf(typeId: String): List<Item> = people.filter { absences[it.id] == typeId }
     fun membersOf(taskId: String): List<Item> = present.filter { assign[it.id] == taskId }
     /** 還沒分配的人。編組沒有項目（例如操課）時大家都參加，不算未分配。 */
-    val unassigned: List<Item> get() =
-        if (tasks.isEmpty()) emptyList()
-        else present.filter { p -> assign[p.id]?.let { t -> tasks.any { it.id == t } } != true }
+    private fun unassignedOf(pm: Boolean): List<Item> {
+        if (tasks.isEmpty()) return emptyList()
+        val a = assignOf(pm)
+        return present.filter { p -> a[p.id]?.let { t -> tasks.any { it.id == t } } != true }
+    }
+    val unassigned: List<Item> get() = unassignedOf(pm)
+
+    /** 送出前檢查：每個時段還沒分配的人，例如 [("上午", […]), ("下午", […])]。 */
+    val missing: List<Pair<String, List<Item>>> get() =
+        (if (split) listOf("上午" to unassignedOf(false), "下午" to unassignedOf(true)) else listOf("" to unassignedOf(false)))
+            .filter { it.second.isNotEmpty() }
 
     /** 該時段站哨的人（照名單順序，事故的人不算）。 */
     fun guardOf(slotId: String): List<Item> {
@@ -167,15 +190,27 @@ data class AppData(
         copy(rosters = rosters.map { if (it.id == id) f(it) else it })
 
     private fun withAssign(map: Map<String, String>) =
-        current?.let { c -> updateRoster(c.id) { it.copy(assign = map) } } ?: this
+        current?.let { c -> updateRoster(c.id) { if (isPm) it.copy(pmAssign = map) else it.copy(assign = map) } } ?: this
 
     /** 這些人不在營：從所有編組和衛哨中拿掉。 */
     private fun release(ids: Set<String>) = copy(
-        rosters = rosters.map { it.copy(assign = it.assign - ids) },
+        rosters = rosters.map { it.copy(assign = it.assign - ids, pmAssign = it.pmAssign - ids) },
         guard = guard.mapValues { (_, l) -> l.filter { it !in ids } },
     )
 
     fun select(rosterId: String): AppData = copy(currentId = rosterId)
+
+    fun setPm(pm: Boolean): AppData = copy(pm = pm)
+
+    /** 切換某種編組分不分上下午；改成不分時以上午的分配為準。 */
+    fun setSplit(rosterId: String, on: Boolean): AppData =
+        updateRoster(rosterId) { it.copy(split = on) }.copy(pm = if (on) pm else false)
+
+    /** 下午照上午排。 */
+    fun copyAmToPm(): AppData = current?.let { c -> updateRoster(c.id) { it.copy(pmAssign = it.assign) } } ?: this
+
+    fun setColor(personId: String, color: String?): AppData =
+        copy(people = people.map { if (it.id == personId) it.copy(color = color) else it })
 
     /** 事故名單改成 selected：被選的人移入此事故（從工作與衛哨中移除），沒被選的人回到在營。 */
     fun setAbsenceMembers(typeId: String, selected: Set<String>): AppData =
@@ -272,7 +307,9 @@ data class AppData(
             ListRef.Absence -> d.copy(absences = absences.filterValues { it != id })
             ListRef.Guard -> d.copy(guard = guard - id)
             ListRef.Rosters -> if (currentId == id) d.copy(currentId = d.rosters.first().id) else d
-            is ListRef.Tasks -> d.updateRoster(ref.rosterId) { r -> r.copy(assign = r.assign.filterValues { it != id }) }
+            is ListRef.Tasks -> d.updateRoster(ref.rosterId) { r ->
+                r.copy(assign = r.assign.filterValues { it != id }, pmAssign = r.pmAssign.filterValues { it != id })
+            }
         }
     }
 
@@ -293,12 +330,15 @@ data class AppData(
             }
         }
 
-        val taskGroups = tasks.map { it to membersOf(it.id) }.filter { it.second.isNotEmpty() }
-        val left = unassigned
-        if (taskGroups.isNotEmpty() || left.isNotEmpty()) {
+        val halves = if (split) listOf("【上午】" to false, "【下午】" to true) else listOf("【編組】" to false)
+        for ((header, half) in halves) {
+            val a = assignOf(half)
+            val taskGroups = tasks.map { t -> t to present.filter { a[it.id] == t.id } }.filter { it.second.isNotEmpty() }
+            val left = unassignedOf(half)
+            if (taskGroups.isEmpty() && left.isEmpty()) continue
             appendLine()
             appendLine()
-            append("【編組】")
+            append(header)
             for ((t, ps) in taskGroups) {
                 appendLine()
                 append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")

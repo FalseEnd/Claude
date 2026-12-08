@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,47 +28,41 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EventBusy
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -85,7 +82,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +103,9 @@ sealed interface PickTarget {
     data class Task(val taskId: String) : PickTarget
     data class Guard(val slotId: String) : PickTarget
 }
+
+/** 主畫面左右留白 */
+private val Gutter = 20.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -146,7 +145,7 @@ fun MainScreen(
 
     /** 有人沒分配時先確認，避免漏人。 */
     fun guarded(action: () -> Unit) {
-        if (data.unassigned.isNotEmpty() && data.present.isNotEmpty()) pendingSend = action else action()
+        if (data.missing.isNotEmpty()) pendingSend = action else action()
     }
 
     val doCopy: () -> Unit = {
@@ -154,6 +153,7 @@ fun MainScreen(
         toast("已複製，可以直接貼到群組")
     }
     val doShare: () -> Unit = { shareText(context, data.toText()) }
+    val half = if (data.isPm) "下午" else if (data.split) "上午" else ""
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -169,20 +169,18 @@ fun MainScreen(
             }
         },
     ) { pad ->
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Hero(
+        LazyColumn(contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 32.dp)) {
+            item(key = "header") {
+                Header(
                     data = data,
                     onPickDate = { showDate = true },
                     onSelect = { id -> onUpdate { it.select(id) } },
                     onAddRoster = { onOpenSettings(ListRef.Rosters) },
                     onSettings = { onOpenSettings(null) },
                     onClearAbsences = { act("已清除事故") { it.clearAbsences() } },
-                    onClearAssign = { act("已清除${data.title}") { it.clearAssign() } },
+                    onClearAssign = { act("已清除${data.title}$half") { it.clearAssign() } },
                     onClearGuard = { act("已清除衛哨") { it.clearGuard() } },
+                    onToggleSplit = { data.current?.let { r -> onUpdate { it.setSplit(r.id, !r.split) } } },
                 )
             }
 
@@ -190,243 +188,207 @@ fun MainScreen(
                 item {
                     EmptyRoster(
                         onSettings = { onOpenSettings(ListRef.People) },
-                        onSample = { onUpdate { AppData.sample().copy(dateEpochDay = it.dateEpochDay, mode = it.mode) } },
+                        onSample = { onUpdate { it.addNames(ListRef.People, AppData.SAMPLE_NAMES).first } },
                     )
                 }
                 return@LazyColumn
             }
 
             // ---------- 事故 ----------
-            item {
-                SectionTitle(
-                    icon = Icons.Default.EventBusy,
-                    title = "事故",
-                    trailing = "共 ${data.absentCount} 人",
-                    tint = MaterialTheme.colorScheme.tertiary,
-                )
+            item(key = "absence-title") {
+                SectionHeader(Icons.Outlined.EventBusy, "事故", "${data.absentCount} 人", MaterialTheme.colorScheme.tertiary)
             }
             val activeTypes = data.absenceTypes.filter { data.absentOf(it.id).isNotEmpty() }
-            items(activeTypes, key = { "a-" + it.id }) { t ->
-                GroupCard(
-                    title = t.name,
-                    members = data.absentOf(t.id),
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    chipColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    onChipColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    emptyHint = "",
-                    onAdd = { picker = PickTarget.Absence(t.id) },
-                    onMember = { personSheet = it.id },
-                    modifier = Modifier.animateItem(),
-                )
+            if (activeTypes.isNotEmpty()) {
+                item(key = "absence-card") {
+                    GroupedCard(Modifier.animateItem()) {
+                        activeTypes.forEachIndexed { i, t ->
+                            if (i > 0) RowDivider()
+                            GroupRow(
+                                title = t.name,
+                                members = data.absentOf(t.id),
+                                fallback = MaterialTheme.colorScheme.tertiaryContainer,
+                                countColor = MaterialTheme.colorScheme.tertiary,
+                                emptyHint = "",
+                                onAdd = { picker = PickTarget.Absence(t.id) },
+                                onMember = { personSheet = it.id },
+                            )
+                        }
+                    }
+                }
             }
             val idleTypes = data.absenceTypes.filter { data.absentOf(it.id).isEmpty() }
             if (idleTypes.isNotEmpty()) {
                 item(key = "idle-types") {
-                    Column(Modifier.padding(horizontal = 16.dp).animateItem()) {
-                        if (activeTypes.isEmpty()) {
-                            Text(
-                                "今天沒有事故的話可以跳過；有的話點下面的類別選人。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 8.dp, start = 4.dp),
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            idleTypes.forEach { t ->
-                                AddPill(t.name) { picker = PickTarget.Absence(t.id) }
-                            }
-                        }
+                    FlowRow(
+                        Modifier.padding(horizontal = Gutter).padding(top = if (activeTypes.isEmpty()) 0.dp else 10.dp).animateItem(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        idleTypes.forEach { t -> AddPill(t.name) { picker = PickTarget.Absence(t.id) } }
                     }
                 }
             }
 
             // ---------- 編組 ----------
-            item { Column {
-                Spacer(Modifier.height(4.dp))
+            item(key = "task-title") {
                 val done = data.present.size - data.unassigned.size
-                Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(data.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (data.tasks.isEmpty()) "" else "已分配 $done / ${data.present.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                SectionHeader(
+                    icon = Icons.Outlined.Groups,
+                    title = data.title,
+                    meta = if (data.tasks.isEmpty()) "" else "$done / ${data.present.size}",
+                    tint = MaterialTheme.colorScheme.primary,
+                    action = data.current?.let { r -> "編輯項目" to { onOpenSettings(ListRef.Tasks(r.id)) } },
+                )
+            }
+            if (data.split) {
+                item(key = "half") {
+                    HalfSwitch(
+                        pm = data.isPm,
+                        amLeft = data.missing.firstOrNull { it.first == "上午" }?.second?.size ?: 0,
+                        pmLeft = data.missing.firstOrNull { it.first == "下午" }?.second?.size ?: 0,
+                        onPm = { v -> onUpdate { it.setPm(v) } },
+                        modifier = Modifier.animateItem(),
                     )
-                    data.current?.let { r ->
-                        TextButton(onClick = { onOpenSettings(ListRef.Tasks(r.id)) }) {
-                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("編輯項目")
-                        }
+                }
+                if (data.isPm && data.assign.isEmpty() && data.current?.assign?.isNotEmpty() == true) {
+                    item(key = "copy-am") {
+                        TextButton(
+                            onClick = { act("下午已照上午排") { it.copyAmToPm() } },
+                            modifier = Modifier.padding(horizontal = Gutter - 12.dp).animateItem(),
+                        ) { Text("下午照上午排") }
                     }
                 }
-                val progress by animateFloatAsState(
-                    if (data.present.isEmpty()) 1f else done.toFloat() / data.present.size, label = "p",
-                )
-                if (data.tasks.isNotEmpty()) LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp).height(6.dp)
-                        .clip(CircleShape),
-                    color = if (data.unassigned.isEmpty()) LocalExtra.current.ok else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    drawStopIndicator = {},
-                )
-            } }
-            item(key = "pool") {
-                Box(Modifier.animateItem()) {
+            }
+            if (data.tasks.isNotEmpty()) {
+                item(key = "progress") {
+                    val done = data.present.size - data.unassigned.size
+                    val progress by animateFloatAsState(
+                        if (data.present.isEmpty()) 1f else done.toFloat() / data.present.size, label = "p",
+                    )
+                    val color by animateColorAsState(
+                        if (data.unassigned.isEmpty()) LocalExtra.current.ok else MaterialTheme.colorScheme.primary, label = "c",
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 12.dp).height(4.dp).clip(CircleShape),
+                        color = color,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        drawStopIndicator = {},
+                        gapSize = 0.dp,
+                    )
+                }
+                item(key = "pool") {
                     PoolCard(
                         data = data,
                         onPerson = { personSheet = it.id },
                         onAuto = { showAuto = true },
+                        modifier = Modifier.animateItem(),
                     )
                 }
-            }
-            if (data.tasks.isEmpty()) {
-                item(key = "no-tasks") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).animateItem(),
-                        shape = MaterialTheme.shapes.medium,
-                        color = LocalExtra.current.okContainer,
-                        contentColor = LocalExtra.current.onOkContainer,
-                    ) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, null, tint = LocalExtra.current.ok)
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "${data.title}不分項目，在營 ${data.present.size} 人都參加。需要分組再點「編輯項目」新增。",
-                                style = MaterialTheme.typography.bodyMedium,
+                item(key = "tasks-" + data.currentId + data.isPm) {
+                    GroupedCard(Modifier.animateItem()) {
+                        data.tasks.forEachIndexed { i, t ->
+                            if (i > 0) RowDivider()
+                            GroupRow(
+                                title = t.name,
+                                members = data.membersOf(t.id),
+                                fallback = LocalExtra.current.chip,
+                                countColor = MaterialTheme.colorScheme.primary,
+                                emptyHint = "尚未指派",
+                                onAdd = { picker = PickTarget.Task(t.id) },
+                                onMember = { personSheet = it.id },
                             )
                         }
                     }
                 }
-            }
-            items(data.tasks, key = { "t-" + data.currentId + it.id }) { t ->
-                GroupCard(
-                    title = t.name,
-                    members = data.membersOf(t.id),
-                    accent = MaterialTheme.colorScheme.primary,
-                    chipColor = MaterialTheme.colorScheme.primaryContainer,
-                    onChipColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    emptyHint = "點右邊 ＋ 選人",
-                    onAdd = { picker = PickTarget.Task(t.id) },
-                    onMember = { personSheet = it.id },
-                    modifier = Modifier.animateItem(),
-                )
+            } else {
+                item(key = "no-tasks") { NoTasksNote(data, Modifier.animateItem()) }
             }
 
             // ---------- 衛哨 ----------
             item(key = "guard-title") {
-                Row(
-                    Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp).animateItem(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Shield, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("衛哨", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "${data.guardSlots.count { data.guardOf(it.id).isNotEmpty() }} / ${data.guardSlots.size} 班",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { onOpenSettings(ListRef.Guard) }) {
-                        Icon(Icons.Default.Schedule, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("編輯時段")
-                    }
-                }
+                SectionHeader(
+                    icon = Icons.Outlined.Shield,
+                    title = "衛哨",
+                    meta = "${data.guardSlots.count { data.guardOf(it.id).isNotEmpty() }} / ${data.guardSlots.size}",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    action = "編輯時段" to { onOpenSettings(ListRef.Guard) },
+                )
             }
             item(key = "guard") {
-                GuardCard(
-                    data = data,
-                    onSlot = { picker = PickTarget.Guard(it) },
-                    onAddSlot = { onOpenSettings(ListRef.Guard) },
-                    modifier = Modifier.animateItem(),
-                )
+                GuardCard(data = data, onSlot = { picker = PickTarget.Guard(it) }, onAddSlot = { onOpenSettings(ListRef.Guard) })
             }
         }
     }
 
     // ---------- 視窗 ----------
 
-    picker?.let { target ->
-        when (target) {
-            is PickTarget.Guard -> Unit
-            is PickTarget.Absence -> {
-                val type = data.absenceTypes.firstOrNull { it.id == target.typeId }
-                if (type == null) picker = null else {
-                    val others = data.people.filter { it.id in data.absences && data.absences[it.id] != type.id }
-                    PickerSheet(
-                        title = "${type.name}：選擇人員",
-                        groups = listOf(
-                            "在營人員" to data.people.filter { it.id !in data.absences || data.absences[it.id] == type.id },
-                            "其他事故（選了會改成${type.name}）" to others,
-                        ),
-                        initial = data.absentOf(type.id).map { it.id }.toSet(),
-                        statusOf = { p -> data.absences[p.id]?.takeIf { it != type.id }?.let(data::nameOf) ?: data.assign[p.id]?.let(data::nameOf) },
-                        quickLabel = null,
-                        quickIds = emptySet(),
-                        onDismiss = { picker = null },
-                        onConfirm = { sel ->
-                            onUpdate { it.setAbsenceMembers(type.id, sel) }
-                            picker = null
-                        },
-                    )
-                }
-            }
-            is PickTarget.Task -> {
-                val task = data.tasks.firstOrNull { it.id == target.taskId }
-                if (task == null) picker = null else {
-                    val free = data.unassigned
-                    val mine = data.membersOf(task.id)
-                    val elsewhere = data.present.filter { it !in free && it !in mine }
-                    PickerSheet(
-                        title = "${task.name}：選擇人員",
-                        groups = listOf(
-                            "待分配" to (mine + free).sortedBy { data.people.indexOf(it) },
-                            "已在其他組（選了會移過來）" to elsewhere,
-                        ),
-                        initial = mine.map { it.id }.toSet(),
-                        statusOf = { p -> data.assign[p.id]?.takeIf { it != task.id }?.let(data::nameOf) },
-                        quickLabel = "全選待分配",
-                        quickIds = free.map { it.id }.toSet(),
-                        onDismiss = { picker = null },
-                        onConfirm = { sel ->
-                            onUpdate { it.setTaskMembers(task.id, sel) }
-                            picker = null
-                        },
-                    )
-                }
+    when (val target = picker) {
+        null -> Unit
+        is PickTarget.Absence -> {
+            val type = data.absenceTypes.firstOrNull { it.id == target.typeId }
+            if (type == null) picker = null else {
+                PickerSheet(
+                    title = type.name,
+                    groups = listOf(
+                        "在營人員" to data.people.filter { it.id !in data.absences || data.absences[it.id] == type.id },
+                        "其他事故（選了會改成${type.name}）" to data.people.filter { it.id in data.absences && data.absences[it.id] != type.id },
+                    ),
+                    initial = data.absentOf(type.id).map { it.id }.toSet(),
+                    statusOf = { p -> data.absences[p.id]?.takeIf { it != type.id }?.let(data::nameOf) ?: data.assign[p.id]?.let(data::nameOf) },
+                    quickLabel = null,
+                    quickIds = emptySet(),
+                    onDismiss = { picker = null },
+                    onConfirm = { sel ->
+                        onUpdate { it.setAbsenceMembers(type.id, sel) }
+                        picker = null
+                    },
+                )
             }
         }
-    }
-
-    (picker as? PickTarget.Guard)?.let { target ->
-        val slot = data.guardSlots.firstOrNull { it.id == target.slotId }
-        if (slot == null) picker = null else {
-            PickerSheet(
-                title = "衛哨 ${slot.name}",
-                groups = listOf("在營人員" to data.present),
-                initial = data.guardOf(slot.id).map { it.id }.toSet(),
-                statusOf = { p ->
-                    data.guardSlotsOf(p.id).filter { it.id != slot.id }.joinToString(" ") { it.name }.ifEmpty { null }
-                        ?: data.assign[p.id]?.let(data::nameOf)
-                },
-                quickLabel = null,
-                quickIds = emptySet(),
-                onDismiss = { picker = null },
-                onConfirm = { sel ->
-                    onUpdate { it.setGuardMembers(slot.id, sel) }
-                    picker = null
-                },
-            )
+        is PickTarget.Task -> {
+            val task = data.tasks.firstOrNull { it.id == target.taskId }
+            if (task == null) picker = null else {
+                val free = data.unassigned
+                val mine = data.membersOf(task.id)
+                PickerSheet(
+                    title = if (half.isEmpty()) task.name else "$half・${task.name}",
+                    groups = listOf(
+                        "待分配" to (mine + free).sortedBy { data.people.indexOf(it) },
+                        "已在其他組（選了會移過來）" to data.present.filter { it !in free && it !in mine },
+                    ),
+                    initial = mine.map { it.id }.toSet(),
+                    statusOf = { p -> data.assign[p.id]?.takeIf { it != task.id }?.let(data::nameOf) },
+                    quickLabel = "全選待分配",
+                    quickIds = free.map { it.id }.toSet(),
+                    onDismiss = { picker = null },
+                    onConfirm = { sel ->
+                        onUpdate { it.setTaskMembers(task.id, sel) }
+                        picker = null
+                    },
+                )
+            }
+        }
+        is PickTarget.Guard -> {
+            val slot = data.guardSlots.firstOrNull { it.id == target.slotId }
+            if (slot == null) picker = null else {
+                PickerSheet(
+                    title = "衛哨 ${slot.name}",
+                    groups = listOf("在營人員" to data.present),
+                    initial = data.guardOf(slot.id).map { it.id }.toSet(),
+                    statusOf = { p ->
+                        data.guardSlotsOf(p.id).filter { it.id != slot.id }.joinToString(" ") { it.name }.ifEmpty { null }
+                    },
+                    quickLabel = null,
+                    quickIds = emptySet(),
+                    onDismiss = { picker = null },
+                    onConfirm = { sel ->
+                        onUpdate { it.setGuardMembers(slot.id, sel) }
+                        picker = null
+                    },
+                )
+            }
         }
     }
 
@@ -436,10 +398,12 @@ fun MainScreen(
             PersonSheet(
                 data = data,
                 person = person,
+                half = half,
                 onDismiss = { personSheet = null },
                 onAssign = { taskId -> onUpdate { it.markAbsent(id, null).assignOne(id, taskId) }; personSheet = null },
                 onAbsent = { typeId -> onUpdate { it.markAbsent(id, typeId) }; personSheet = null },
                 onToggleGuard = { slotId -> onUpdate { it.markAbsent(id, null).toggleGuard(slotId, id) } },
+                onColor = { key -> onUpdate { it.setColor(id, key) } },
             )
         }
     }
@@ -447,7 +411,7 @@ fun MainScreen(
     if (showPreview) {
         PreviewSheet(
             text = data.toText(),
-            unassigned = data.unassigned.size,
+            unassigned = data.missing.sumOf { it.second.size },
             onDismiss = { showPreview = false },
             onCopy = { showPreview = false; guarded(doCopy) },
             onShare = { showPreview = false; guarded(doShare) },
@@ -460,17 +424,23 @@ fun MainScreen(
             onDismiss = { showAuto = false },
             onConfirm = { ids ->
                 showAuto = false
-                act("已平均分配 ${data.unassigned.size} 員") { it.autoDistribute(ids) }
+                act("已平均分配 ${data.unassigned.size} 人") { it.autoDistribute(ids) }
             },
         )
     }
 
     pendingSend?.let { action ->
+        val total = data.missing.sumOf { it.second.size }
         AlertDialog(
             onDismissRequest = { pendingSend = null },
-            icon = { Icon(Icons.Default.Groups, null) },
-            title = { Text("還有 ${data.unassigned.size} 員沒有任務") },
-            text = { Text(data.unassigned.joinToString("、") { it.name } + "\n\n每個人都要有事情，確定要先送出嗎？") },
+            title = { Text("還有 $total 人沒有任務") },
+            text = {
+                Text(
+                    data.missing.joinToString("\n") { (label, ps) ->
+                        (if (label.isEmpty()) "" else "$label：") + ps.joinToString("、") { it.name }
+                    } + "\n\n每個人都要有事情，確定要先送出嗎？",
+                )
+            },
             confirmButton = { TextButton(onClick = { pendingSend = null; action() }) { Text("仍要送出") } },
             dismissButton = { Button(onClick = { pendingSend = null }) { Text("回去分配") } },
         )
@@ -494,7 +464,7 @@ fun MainScreen(
 // ---------- 頂部 ----------
 
 @Composable
-private fun Hero(
+private fun Header(
     data: AppData,
     onPickDate: () -> Unit,
     onSelect: (String) -> Unit,
@@ -503,262 +473,236 @@ private fun Hero(
     onClearAbsences: () -> Unit,
     onClearAssign: () -> Unit,
     onClearGuard: () -> Unit,
+    onToggleSplit: () -> Unit,
 ) {
-    val extra = LocalExtra.current
     var menu by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-            .background(Brush.verticalGradient(listOf(extra.heroTop, extra.heroBottom)))
-            .statusBarsPadding()
-            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 20.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("編組助手", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
-                Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onPickDate).padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp, bottom = 8.dp)) {
+        Row(Modifier.padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClick = onPickDate).padding(vertical = 4.dp),
+            ) {
+                Text("編組助手", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(mmdd(data.date), style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        "${mmdd(data.date)}（${weekday(data.date)}）",
-                        color = Color.White,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
+                        "  週${weekday(data.date)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.CalendarMonth, "改日期", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "更多", tint = Color.White) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "更多") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (data.tasks.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text(if (data.split) "${data.title}改成不分上下午" else "${data.title}改成分上下午") },
+                            leadingIcon = { Icon(Icons.Outlined.Schedule, null) },
+                            onClick = { menu = false; onToggleSplit() },
+                        )
+                        HorizontalDivider()
+                    }
                     DropdownMenuItem(
                         text = { Text("清除所有事故") },
-                        leadingIcon = { Icon(Icons.Default.EventBusy, null) },
+                        leadingIcon = { Icon(Icons.Outlined.EventBusy, null) },
                         onClick = { menu = false; onClearAbsences() },
                     )
                     DropdownMenuItem(
-                        text = { Text("清除本次${data.title}") },
-                        leadingIcon = { Icon(Icons.Default.DeleteSweep, null) },
+                        text = { Text("清除${data.title}" + if (data.isPm) "下午" else if (data.split) "上午" else "") },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) },
                         onClick = { menu = false; onClearAssign() },
                     )
                     DropdownMenuItem(
                         text = { Text("清除衛哨") },
-                        leadingIcon = { Icon(Icons.Default.Shield, null) },
+                        leadingIcon = { Icon(Icons.Outlined.Shield, null) },
                         onClick = { menu = false; onClearGuard() },
                     )
                 }
             }
-            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "名單設定", tint = Color.White) }
+            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "名單設定") }
         }
 
-        Spacer(Modifier.height(14.dp))
-        RosterChips(data.rosters, data.current?.id, onSelect, onAddRoster)
-        Spacer(Modifier.height(18.dp))
-
-        Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Stat("實到", data.actual, Color.White, Modifier.weight(1f))
-            StatDivider()
-            Stat("應到", data.expected, Color.White.copy(alpha = 0.9f), Modifier.weight(1f))
-            StatDivider()
-            Stat("事故", data.absentCount, Color(0xFFFFC7A8), Modifier.weight(1f))
-        }
+        Spacer(Modifier.height(12.dp))
+        RosterTabs(data.rosters, data.current?.id, onSelect, onAddRoster)
+        Spacer(Modifier.height(16.dp))
+        Stats(data, Modifier.padding(horizontal = Gutter))
     }
 }
 
 /** 編組種類：可以左右滑，最後一個「＋」新增。 */
 @Composable
-private fun RosterChips(rosters: List<Roster>, currentId: String?, onSelect: (String) -> Unit, onAdd: () -> Unit) {
+private fun RosterTabs(rosters: List<Roster>, currentId: String?, onSelect: (String) -> Unit, onAdd: () -> Unit) {
     val state = rememberLazyListState()
     val index = rosters.indexOfFirst { it.id == currentId }
     LaunchedEffect(index) { if (index >= 0) state.animateScrollToItem(index) }
+    val extra = LocalExtra.current
+    val cs = MaterialTheme.colorScheme
     LazyRow(
         state = state,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(end = 12.dp),
+        contentPadding = PaddingValues(horizontal = Gutter),
     ) {
         items(rosters, key = { it.id }) { r ->
             val selected = r.id == currentId
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.Black.copy(alpha = 0.18f))
-                    .clickable { onSelect(r.id) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            val bg by animateColorAsState(if (selected) extra.ink else cs.surfaceContainerLowest, label = "bg")
+            Surface(
+                onClick = { onSelect(r.id) },
+                shape = CircleShape,
+                color = bg,
+                contentColor = if (selected) extra.onInk else cs.onSurface,
+                border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
             ) {
                 Text(
-                    r.name,
-                    color = if (selected) LocalExtra.current.heroTop else Color.White.copy(alpha = 0.9f),
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    style = MaterialTheme.typography.titleSmall,
+                    r.name.removeSuffix("編組").ifEmpty { r.name },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                 )
             }
         }
         item(key = "add") {
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                    .clickable(onClick = onAdd)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
+            Surface(
+                onClick = onAdd,
+                shape = CircleShape,
+                color = Color.Transparent,
+                contentColor = cs.onSurfaceVariant,
+                border = BorderStroke(1.dp, cs.outlineVariant),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("編組", color = Color.White, style = MaterialTheme.typography.titleSmall)
-                }
+                Icon(Icons.Default.Add, "新增編組", modifier = Modifier.padding(9.dp).size(20.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun Stats(data: AppData, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(cs.surfaceContainerLowest)
+            .border(1.dp, cs.outlineVariant, MaterialTheme.shapes.medium)
+            .padding(vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Stat("實到", data.actual, cs.onSurface, Modifier.weight(1f))
+        StatDivider()
+        Stat("應到", data.expected, cs.onSurface, Modifier.weight(1f))
+        StatDivider()
+        Stat("事故", data.absentCount, if (data.absentCount > 0) cs.tertiary else cs.onSurface, Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun Stat(label: String, value: Int, color: Color, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("$value", color = color, fontSize = 38.sp, fontWeight = FontWeight.Black, lineHeight = 42.sp)
-        }
+        Text("$value", color = color, fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun StatDivider() =
-    Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(alpha = 0.2f)))
+private fun StatDivider() = Box(Modifier.width(1.dp).height(32.dp).background(MaterialTheme.colorScheme.outlineVariant))
 
 // ---------- 區塊 ----------
 
 @Composable
-private fun SectionTitle(icon: ImageVector, title: String, trailing: String, tint: Color) {
-    Row(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+private fun SectionHeader(
+    icon: ImageVector,
+    title: String,
+    meta: String,
+    tint: Color,
+    action: Pair<String, () -> Unit>? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp, top = 28.dp, bottom = 10.dp).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Text(trailing, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (meta.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(meta, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        if (action != null) TextButton(onClick = action.second) { Text(action.first) }
     }
 }
 
+/** 白底細框的分組卡片，裡面一列一列用細線隔開。 */
+@Composable
+private fun GroupedCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+            .animateContentSize(),
+    ) { content() }
+}
+
+@Composable
+private fun RowDivider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GroupCard(
+private fun GroupRow(
     title: String,
     members: List<Item>,
-    accent: Color,
-    chipColor: Color,
-    onChipColor: Color,
+    fallback: Color,
+    countColor: Color,
     emptyHint: String,
     onAdd: () -> Unit,
     onMember: (Item) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.dp,
-    ) {
-        Row(Modifier.animateContentSize()) {
-            Box(Modifier.width(5.dp).heightIn(min = 64.dp).background(if (members.isEmpty()) accent.copy(alpha = 0.25f) else accent))
-            Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    CountBadge(members.size, accent)
-                    Spacer(Modifier.weight(1f))
-                    FilledTonalIconButton(
-                        onClick = onAdd,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = chipColor, contentColor = onChipColor),
-                    ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "選擇$title 人員") }
-                }
-                if (members.isEmpty()) {
-                    if (emptyHint.isNotEmpty()) {
-                        Text(emptyHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
-                    }
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(top = 2.dp, end = 6.dp),
-                    ) {
-                        members.forEach { p -> NameChip(p.name, chipColor, onChipColor) { onMember(p) } }
-                    }
-                }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${members.size}",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (members.isEmpty()) MaterialTheme.colorScheme.outline else countColor,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onAdd) {
+                Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "選擇$title 人員", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (members.isEmpty()) {
+            if (emptyHint.isNotEmpty()) {
+                Text(emptyHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+            }
+        } else {
+            FlowRow(
+                Modifier.padding(end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                members.forEach { p -> NameChip(p, fallback) { onMember(p) } }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** 人名小標籤；有設定底色就用設定的顏色。 */
 @Composable
-private fun GuardCard(data: AppData, onSlot: (String) -> Unit, onAddSlot: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
+fun NameChip(person: Item, fallback: Color, onClick: () -> Unit) {
     Surface(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = cs.surfaceContainerLowest,
-        shadowElevation = 1.dp,
-    ) {
-        Column {
-            if (data.guardSlots.isEmpty()) {
-                TextButton(onClick = onAddSlot, modifier = Modifier.padding(8.dp)) { Text("還沒有衛哨時段，點這裡新增") }
-            }
-            data.guardSlots.forEachIndexed { i, slot ->
-                val people = data.guardOf(slot.id)
-                Row(
-                    Modifier.fillMaxWidth().clickable { onSlot(slot.id) }.heightIn(min = 52.dp)
-                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        slot.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (people.isEmpty()) cs.outline else cs.secondary,
-                        modifier = Modifier.width(96.dp),
-                    )
-                    if (people.isEmpty()) {
-                        Text("未排", style = MaterialTheme.typography.bodyMedium, color = cs.outlineVariant, modifier = Modifier.weight(1f))
-                    } else {
-                        FlowRow(
-                            Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            people.forEach { p -> NameChip(p.name, cs.secondaryContainer, cs.onSecondaryContainer) { onSlot(slot.id) } }
-                        }
-                    }
-                    IconButton(onClick = { onSlot(slot.id) }) {
-                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "選擇${slot.name}衛哨人員", tint = cs.secondary)
-                    }
-                }
-                if (i < data.guardSlots.lastIndex) HorizontalDivider(color = cs.surfaceContainerHigh)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CountBadge(n: Int, color: Color) {
-    Box(
-        Modifier.clip(CircleShape).background(if (n == 0) color.copy(alpha = 0.12f) else color).padding(horizontal = 9.dp, vertical = 2.dp),
+        onClick = onClick,
+        shape = CircleShape,
+        color = personColor(person.color, fallback),
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Text(
-            "$n",
-            color = if (n == 0) color else MaterialTheme.colorScheme.surface,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-fun NameChip(name: String, container: Color, content: Color, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = container, contentColor = content) {
-        Text(
-            name,
+            person.name,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.heightIn(min = 34.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         )
@@ -767,69 +711,163 @@ fun NameChip(name: String, container: Color, content: Color, onClick: () -> Unit
 
 @Composable
 private fun AddPill(label: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        contentColor = MaterialTheme.colorScheme.tertiary,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        color = Color.Transparent,
+        contentColor = cs.onSurfaceVariant,
+        border = BorderStroke(1.dp, cs.outlineVariant),
     ) {
-        Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+        Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
 
+/** 上午／下午切換，旁邊顯示還有幾人沒排。 */
+@Composable
+private fun HalfSwitch(pm: Boolean, amLeft: Int, pmLeft: Int, onPm: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val extra = LocalExtra.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Gutter)
+            .padding(bottom = 12.dp)
+            .clip(CircleShape)
+            .background(cs.surfaceContainerHigh)
+            .padding(3.dp),
+    ) {
+        listOf(false to amLeft, true to pmLeft).forEach { (isPm, left) ->
+            val selected = isPm == pm
+            val bg by animateColorAsState(if (selected) cs.surfaceContainerLowest else Color.Transparent, label = "h")
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(bg)
+                    .clickable { onPm(isPm) }
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (isPm) "下午" else "上午",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+                if (left == 0) {
+                    Icon(Icons.Default.Check, "排好了", tint = extra.ok, modifier = Modifier.size(16.dp))
+                } else {
+                    Text("缺 $left", style = MaterialTheme.typography.labelMedium, color = cs.tertiary)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit) {
+private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit, modifier: Modifier = Modifier) {
     val left = data.unassigned
     val extra = LocalExtra.current
-    if (data.present.isEmpty() || data.tasks.isEmpty()) return
+    val cs = MaterialTheme.colorScheme
+    if (data.present.isEmpty()) return
     if (left.isEmpty()) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = extra.okContainer,
-            contentColor = extra.onOkContainer,
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, null, tint = extra.ok)
-                Spacer(Modifier.width(10.dp))
-                Text("在營 ${data.present.size} 員都有任務了，可以送出", fontWeight = FontWeight.Medium)
-            }
+            Icon(Icons.Default.Check, null, tint = extra.ok, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "在營 ${data.present.size} 人都排好了",
+                style = MaterialTheme.typography.bodyMedium,
+                color = extra.ok,
+            )
         }
         return
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 12.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(cs.tertiaryContainer.copy(alpha = if (extra.dark) 0.6f else 0.55f))
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 14.dp),
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("待分配 ${left.size} 員", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("點名字直接指派，或一鍵平均分配", style = MaterialTheme.typography.bodySmall)
-                }
-                if (data.tasks.isNotEmpty()) {
-                    FilledTonalButton(
-                        onClick = onAuto,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("待分配", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(8.dp))
+            Text("${left.size}", style = MaterialTheme.typography.labelLarge, color = cs.tertiary, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onAuto) {
+                Icon(Icons.Outlined.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("平均分配")
+            }
+        }
+        FlowRow(
+            Modifier.padding(end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            left.forEach { p -> NameChip(p, cs.surfaceContainerLowest) { onPerson(p) } }
+        }
+    }
+}
+
+@Composable
+private fun NoTasksNote(data: AppData, modifier: Modifier = Modifier) {
+    Text(
+        "不分項目，在營 ${data.present.size} 人都參加。需要分組再點「編輯項目」新增。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(horizontal = Gutter),
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GuardCard(data: AppData, onSlot: (String) -> Unit, onAddSlot: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    GroupedCard {
+        if (data.guardSlots.isEmpty()) {
+            TextButton(onClick = onAddSlot, modifier = Modifier.padding(8.dp)) { Text("還沒有衛哨時段，點這裡新增") }
+        }
+        data.guardSlots.forEachIndexed { i, slot ->
+            if (i > 0) RowDivider()
+            val people = data.guardOf(slot.id)
+            Row(
+                Modifier.fillMaxWidth().clickable { onSlot(slot.id) }.heightIn(min = 52.dp)
+                    .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    slot.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (people.isEmpty()) cs.outline else cs.onSurface,
+                    modifier = Modifier.width(88.dp),
+                )
+                if (people.isEmpty()) {
+                    Text("—", style = MaterialTheme.typography.bodyMedium, color = cs.outline, modifier = Modifier.weight(1f))
+                } else {
+                    FlowRow(
+                        Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("平均分配")
+                        people.forEach { p -> NameChip(p, cs.secondaryContainer) { onSlot(slot.id) } }
                     }
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                left.forEach { p ->
-                    NameChip(p.name, MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface) { onPerson(p) }
+                IconButton(onClick = { onSlot(slot.id) }) {
+                    Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "選擇${slot.name}衛哨人員", tint = cs.onSurfaceVariant)
                 }
             }
         }
@@ -838,52 +876,60 @@ private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit
 
 @Composable
 private fun EmptyRoster(onSettings: () -> Unit, onSample: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(38.dp)) }
-            Spacer(Modifier.height(16.dp))
-            Text("先建立人員名單", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "名單只要輸入一次，之後編組都用點選的。\n可以從 LINE 複製整串名字一次貼上。",
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = onSettings, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("輸入人員名單") }
-            TextButton(onClick = onSample) { Text("先用範例名單試試看") }
-        }
+        Icon(Icons.Outlined.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("先建立人員名單", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "名單只要輸入一次，之後編組都用點選的。\n可以從 LINE 複製整串名字一次貼上。",
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = onSettings,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LocalExtra.current.ink, contentColor = LocalExtra.current.onInk),
+        ) { Text("輸入人員名單") }
+        TextButton(onClick = onSample) { Text("先用範例名單試試看") }
     }
 }
 
 @Composable
 private fun ActionBar(onPreview: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedButton(onClick = onPreview, modifier = Modifier.weight(1f).height(52.dp)) {
-                Icon(Icons.Default.Visibility, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("預覽")
-            }
-            Button(onClick = onCopy, modifier = Modifier.weight(1.4f).height(52.dp)) {
-                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("複製文字", fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton(onClick = onShare, modifier = Modifier.weight(1f).height(52.dp)) {
-                Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("分享")
+    val extra = LocalExtra.current
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedIconButton(
+                    onClick = onPreview,
+                    modifier = Modifier.size(52.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) { Icon(Icons.Outlined.Visibility, "預覽") }
+                OutlinedIconButton(
+                    onClick = onShare,
+                    modifier = Modifier.size(52.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) { Icon(Icons.Outlined.Share, "分享") }
+                Button(
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = extra.ink, contentColor = extra.onInk),
+                ) {
+                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("複製文字", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -894,8 +940,8 @@ private fun AutoDialog(data: AppData, onDismiss: () -> Unit, onConfirm: (List<St
     val chosen = remember { mutableStateListOf<String>().apply { addAll(data.tasks.map { it.id }) } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.AutoAwesome, null) },
-        title = { Text("平均分配 ${data.unassigned.size} 員") },
+        icon = { Icon(Icons.Outlined.AutoAwesome, null) },
+        title = { Text("平均分配 ${data.unassigned.size} 人") },
         text = {
             Column {
                 Text("要分到哪些項目？已分好的人不會動。", style = MaterialTheme.typography.bodyMedium)
@@ -916,9 +962,7 @@ private fun AutoDialog(data: AppData, onDismiss: () -> Unit, onConfirm: (List<St
                 }
             }
         },
-        confirmButton = {
-            Button(onClick = { onConfirm(chosen.toList()) }, enabled = chosen.isNotEmpty()) { Text("分配") }
-        },
+        confirmButton = { Button(onClick = { onConfirm(chosen.toList()) }, enabled = chosen.isNotEmpty()) { Text("分配") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

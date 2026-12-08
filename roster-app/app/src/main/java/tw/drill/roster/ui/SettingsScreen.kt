@@ -1,7 +1,12 @@
 package tw.drill.roster.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,6 +98,7 @@ fun SettingsScreen(
     var editing by remember { mutableStateOf((initial as? ListRef.Tasks)?.rosterId) }
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Item?>(null) }
+    var coloring by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -155,8 +162,8 @@ fun SettingsScreen(
                 onClick = { adding = true },
                 icon = { Icon(Icons.Default.Add, null) },
                 text = { Text("新增$unitTitle") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = LocalExtra.current.ink,
+                contentColor = LocalExtra.current.onInk,
             )
         },
     ) { pad ->
@@ -169,6 +176,31 @@ fun SettingsScreen(
                     Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(hint(ref, data), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (editingRoster != null) {
+                item(key = "split") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onUpdate { it.setSplit(editingRoster.id, !editingRoster.split) } }
+                                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("分上下午", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "上午、下午各排一次，複製時分成【上午】【下午】",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = editingRoster.split, onCheckedChange = { v -> onUpdate { it.setSplit(editingRoster.id, v) } })
+                        }
+                    }
                 }
             }
             if (list.isEmpty()) {
@@ -203,6 +235,22 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.outline,
                                 modifier = Modifier.width(28.dp),
                             )
+                            if (ref == ListRef.People) {
+                                Box(
+                                    Modifier
+                                        .padding(end = 12.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(personColor(item.color, MaterialTheme.colorScheme.surfaceContainerLowest))
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                        .clickable { coloring = item.id },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (item.color == null) {
+                                        Icon(Icons.Outlined.Palette, "設定${item.name}的底色", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
                             if (ref == ListRef.Rosters) {
                                 Column(Modifier.weight(1f)) {
                                     Text(item.name, style = MaterialTheme.typography.bodyLarge)
@@ -268,6 +316,28 @@ fun SettingsScreen(
                 say("已加入 $n ${ref.unit}" + if (dup > 0) "，$dup 個重複略過" else "")
             },
         )
+    }
+
+    coloring?.let { id ->
+        val person = data.people.firstOrNull { it.id == id }
+        if (person == null) coloring = null else {
+            AlertDialog(
+                onDismissRequest = { coloring = null },
+                title = { Text("${person.name}的底色") },
+                text = {
+                    Column {
+                        Text(
+                            "選人和編組時名字會用這個顏色，例如幹部、各班用不同顏色。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 16.dp),
+                        )
+                        ColorRow(selected = person.color, onPick = { key -> onUpdate { it.setColor(id, key) }; coloring = null })
+                    }
+                },
+                confirmButton = { TextButton(onClick = { coloring = null }) { Text("完成") } },
+            )
+        }
     }
 
     renaming?.let { item ->

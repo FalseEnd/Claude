@@ -126,6 +126,8 @@ class LogicTest {
         d = d.setAbsenceMembers(d.id("休假"), setOf(d.id("甲"), d.id("乙")))
         d = d.setTaskMembers(d.id("佈置靶場勤務"), setOf(d.id("丙"), d.id("丁")))
         d = d.setTaskMembers(d.id("第一波"), setOf(d.id("戊")))
+        d = d.setPm(true)
+        d = d.setTaskMembers(d.id("第二波"), setOf(d.id("丙"), d.id("丁"), d.id("戊"), d.id("己")))
         assertEquals(
             """
             12/08 射擊編組
@@ -134,13 +136,54 @@ class LogicTest {
             【事故】
             休假（2）：甲、乙
 
-            【編組】
+            【上午】
             佈置靶場勤務（2）：丙、丁
             第一波（1）：戊
             未分配（1）：己
+
+            【下午】
+            第二波（4）：丙、丁、戊、己
             """.trimIndent(),
             d.toText(),
         )
+        assertEquals(listOf("上午" to listOf("己")), d.missing.map { (h, ps) -> h to ps.map { it.name } })
+    }
+
+    @Test fun amAndPmAreSeparate() {
+        var d = shoot()
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
+        assertEquals(listOf("甲"), d.membersOf(d.id("第一波")).map { it.name })
+        d = d.setPm(true)
+        assertTrue(d.membersOf(d.id("第一波")).isEmpty())
+        assertEquals(6, d.unassigned.size)
+        assertEquals(listOf(5, 6), d.missing.map { it.second.size })
+        // 下午照上午排
+        d = d.copyAmToPm()
+        assertEquals(listOf("甲"), d.membersOf(d.id("第一波")).map { it.name })
+        // 事故會從上下午都拿掉
+        d = d.markAbsent(d.id("甲"), d.id("休假"))
+        assertTrue(d.membersOf(d.id("第一波")).isEmpty())
+        assertTrue(d.setPm(false).membersOf(d.id("第一波")).isEmpty())
+    }
+
+    @Test fun turningSplitOffUsesOneList() {
+        var d = shoot().setPm(true)
+        d = d.setSplit(d.currentId, false)
+        assertFalse(d.split)
+        assertFalse(d.isPm)
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
+        assertTrue(d.toText().contains("【編組】\n第一波（1）：甲"))
+        assertFalse(d.toText().contains("【上午】"))
+        assertEquals(listOf("" to 5), d.missing.map { it.first to it.second.size })
+    }
+
+    @Test fun personColorSurvivesRename() {
+        var d = base()
+        d = d.setColor(d.id("甲"), "blue")
+        d = d.rename(ListRef.People, d.id("甲"), "甲一")
+        assertEquals("blue", d.people.first { it.name == "甲一" }.color)
+        d = d.setColor(d.id("甲一"), null)
+        assertEquals(null, d.people.first().color)
     }
 
     @Test fun drillHasNoItemsSoNobodyIsUnassigned() {

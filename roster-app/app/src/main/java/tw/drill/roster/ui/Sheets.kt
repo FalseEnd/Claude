@@ -2,6 +2,8 @@ package tw.drill.roster.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -80,14 +83,14 @@ fun PickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(Modifier.navigationBarsPadding()) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(title, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "已選 ${selected.size} 員．點名字選取或取消",
+                        "已選 ${selected.size} 人．點名字選取或取消",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -136,7 +139,7 @@ fun PickerSheet(
                         ) {
                             shown.forEach { p ->
                                 SelectChip(
-                                    name = p.name,
+                                    person = p,
                                     status = statusOf(p),
                                     selected = p.id in selected,
                                     onClick = { if (p.id in selected) selected.remove(p.id) else selected.add(p.id) },
@@ -151,10 +154,14 @@ fun PickerSheet(
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(52.dp)) { Text("取消") }
-                Button(onClick = { onConfirm(selected.toSet()) }, modifier = Modifier.weight(2f).height(52.dp)) {
+                Button(
+                    onClick = { onConfirm(selected.toSet()) },
+                    modifier = Modifier.weight(2f).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LocalExtra.current.ink, contentColor = LocalExtra.current.onInk),
+                ) {
                     Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("確定（${selected.size} 員）", fontWeight = FontWeight.Bold)
+                    Text("確定（${selected.size} 人）", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -162,14 +169,16 @@ fun PickerSheet(
 }
 
 @Composable
-private fun SelectChip(name: String, status: String?, selected: Boolean, onClick: () -> Unit) {
+private fun SelectChip(person: Item, status: String?, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val extra = LocalExtra.current
+    val name = person.name
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) cs.primary else cs.surfaceContainerLowest,
-        contentColor = if (selected) cs.onPrimary else cs.onSurface,
-        border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
+        color = if (selected) extra.ink else personColor(person.color, cs.surfaceContainerLowest),
+        contentColor = if (selected) extra.onInk else cs.onSurface,
+        border = if (selected || person.color != null) null else BorderStroke(1.dp, cs.outlineVariant),
     ) {
         Row(
             Modifier.heightIn(min = 40.dp).padding(start = if (selected) 10.dp else 16.dp, end = 16.dp),
@@ -185,7 +194,7 @@ private fun SelectChip(name: String, status: String?, selected: Boolean, onClick
                 Text(
                     status,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) cs.onPrimary.copy(alpha = 0.75f) else cs.outline,
+                    color = if (selected) extra.onInk.copy(alpha = 0.7f) else cs.onSurfaceVariant,
                 )
             }
         }
@@ -198,61 +207,63 @@ private fun SelectChip(name: String, status: String?, selected: Boolean, onClick
 fun PersonSheet(
     data: AppData,
     person: Item,
+    half: String,
     onDismiss: () -> Unit,
     onAssign: (String?) -> Unit,
     onAbsent: (String?) -> Unit,
     onToggleGuard: (String) -> Unit,
+    onColor: (String?) -> Unit,
 ) {
     val absentType = data.absences[person.id]
     val task = data.assign[person.id]?.takeIf { absentType == null }
     val status = when {
         absentType != null -> "事故：${data.nameOf(absentType)}"
-        task != null -> "目前：${data.nameOf(task)}"
+        task != null -> "${half.ifEmpty { "目前" }}：${data.nameOf(task)}"
         else -> "還沒有任務"
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
             Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                    Modifier.size(48.dp).clip(CircleShape).background(personColor(person.color, LocalExtra.current.chip)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         person.name.takeLast(2),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Spacer(Modifier.width(14.dp))
                 Column {
-                    Text(person.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(person.name, style = MaterialTheme.typography.titleLarge)
                     Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
-            Text("指派到", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                data.tasks.forEach { t ->
-                    OptionPill(
-                        label = "${t.name}  ${data.membersOf(t.id).size}",
-                        selected = t.id == task,
-                        color = MaterialTheme.colorScheme.primary,
-                        onColor = MaterialTheme.colorScheme.onPrimary,
-                    ) { onAssign(t.id) }
+            if (data.tasks.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                SheetLabel(if (half.isEmpty()) "指派到" else "${half}指派到")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    data.tasks.forEach { t ->
+                        OptionPill(
+                            label = "${t.name}  ${data.membersOf(t.id).size}",
+                            selected = t.id == task,
+                            color = LocalExtra.current.ink,
+                            onColor = LocalExtra.current.onInk,
+                        ) { onAssign(t.id) }
+                    }
                 }
             }
 
             if (data.guardSlots.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp))
-                Text("衛哨（可複選）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(24.dp))
+                SheetLabel("衛哨（可複選）")
                 val mine = data.guardSlotsOf(person.id).map { it.id }.toSet()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     data.guardSlots.forEach { g ->
@@ -266,9 +277,8 @@ fun PersonSheet(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
-            Text("或標記事故", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(24.dp))
+            SheetLabel("事故")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 data.absenceTypes.forEach { t ->
                     OptionPill(
@@ -287,6 +297,47 @@ fun PersonSheet(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) { Text(if (absentType != null) "取消事故，回到在營" else "移出${data.nameOf(task!!)}，改回待分配") }
             }
+
+            Spacer(Modifier.height(24.dp))
+            SheetLabel("名字底色")
+            ColorRow(selected = person.color, onPick = onColor)
+        }
+    }
+}
+
+@Composable
+private fun SheetLabel(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(bottom = 10.dp),
+)
+
+/** 選底色：第一個是「不設定」，後面是色票。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ColorRow(selected: String?, onPick: (String?) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val extra = LocalExtra.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val swatches = listOf<Pair<String?, Color>>(null to cs.surfaceContainerLowest) +
+            PersonColors.all.map { it.key to if (extra.dark) it.dark else it.light }
+        swatches.forEach { (key, color) ->
+            val isSel = key == selected
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(color)
+                    .border(if (isSel) 2.dp else 1.dp, if (isSel) extra.ink else cs.outlineVariant, CircleShape)
+                    .clickable { onPick(key) },
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    isSel -> Icon(Icons.Default.Check, "已選", tint = cs.onSurface, modifier = Modifier.size(18.dp))
+                    key == null -> Icon(Icons.Default.Close, "不設定底色", tint = cs.outline, modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 }
@@ -298,7 +349,7 @@ private fun OptionPill(label: String, selected: Boolean, color: Color, onColor: 
         shape = CircleShape,
         color = if (selected) color else MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = if (selected) onColor else MaterialTheme.colorScheme.onSurface,
-        border = if (selected) null else BorderStroke(1.dp, color.copy(alpha = 0.35f)),
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Text(
             label,
@@ -321,7 +372,7 @@ fun PreviewSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(
@@ -360,12 +411,16 @@ fun PreviewSheet(
                 }
             }
             Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onCopy, modifier = Modifier.weight(1f).height(52.dp)) {
+                Button(
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LocalExtra.current.ink, contentColor = LocalExtra.current.onInk),
+                ) {
                     Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("複製文字", fontWeight = FontWeight.Bold)
+                    Text("複製文字", fontWeight = FontWeight.SemiBold)
                 }
-                FilledTonalButton(onClick = onShare, modifier = Modifier.weight(1f).height(52.dp)) {
+                OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f).height(52.dp)) {
                     Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("分享到 LINE 等")
