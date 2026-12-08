@@ -15,21 +15,17 @@ private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; expli
 class RosterStore(context: Context) {
     private val prefs = context.getSharedPreferences("roster", Context.MODE_PRIVATE)
 
-    fun load(): AppData = prefs.getString("data", null)
+    fun load(today: Long): AppData = prefs.getString("data", null)
         ?.let { runCatching { json.decodeFromString<AppData>(it) }.getOrNull() }
-        ?.migrated()
-        ?: AppData()
+        ?.opened(today)
+        ?: AppData(dateEpochDay = today)
 
     fun save(d: AppData) = prefs.edit().putString("data", json.encodeToString(AppData.serializer(), d)).apply()
 }
 
 class RosterViewModel(app: Application) : AndroidViewModel(app) {
     private val store = RosterStore(app)
-    private val _data = MutableStateFlow(store.load().let { d ->
-        // 日期停在過去的話，打開時自動跳到今天
-        val today = LocalDate.now().toEpochDay()
-        if (d.dateEpochDay < today) d.copy(dateEpochDay = today) else d
-    })
+    private val _data = MutableStateFlow(store.load(LocalDate.now().toEpochDay()))
     val data: StateFlow<AppData> = _data.asStateFlow()
 
     fun update(f: (AppData) -> AppData) {

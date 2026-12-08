@@ -72,14 +72,16 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
     ListRef.People -> "全部人員就是「應到」。可以從 LINE 複製整串名字一次貼上。"
     ListRef.Absence -> "休假、公差、病假等，事故的人不算在實到裡。"
     ListRef.Rosters -> "主畫面上方可以切換的編組。點「項目」設定每種編組要分派的工作、波次或梯次。"
-    ListRef.Guard -> "衛哨的時段，點一下可以改時間，上下箭頭調順序。"
+    ListRef.Duties -> "衛哨、餐勤等每天要排的勤務。點「時段」設定空白表格預設有哪些時段；主畫面可以貼上整週名單。"
     is ListRef.Tasks -> "選「${data.roster(ref.rosterId)?.name}」時可以分派的項目，例如射擊波次、測驗梯次。"
+    is ListRef.Slots -> "還沒排的日期，${data.duty(ref.dutyId)?.name}會先列出這些時段。點一下可以改時間，上下箭頭調順序。"
 }
 
 private fun placeholder(ref: ListRef) = when (ref) {
     ListRef.People -> "王小明\n李大華\n陳志明"
     ListRef.Rosters -> "夜間演習\n裝備檢查"
-    ListRef.Guard -> "06-08\n0630-0830"
+    ListRef.Duties -> "公差\n值星"
+    is ListRef.Slots -> "06-08\n0630-0830"
     else -> "一行一個"
 }
 
@@ -91,23 +93,42 @@ fun SettingsScreen(
     onBack: () -> Unit,
     initial: ListRef = ListRef.People,
 ) {
-    // 從主畫面「編輯項目」進來時，直接打開那種編組的項目
+    // 從主畫面「編輯項目」「預設時段」進來時，直接打開那一頁
     var tab by remember {
-        mutableIntStateOf(ListRef.tabs.indexOf(if (initial is ListRef.Tasks) ListRef.Rosters else initial).coerceAtLeast(0))
+        val top = when (initial) {
+            is ListRef.Tasks -> ListRef.Rosters
+            is ListRef.Slots -> ListRef.Duties
+            else -> initial
+        }
+        mutableIntStateOf(ListRef.tabs.indexOf(top).coerceAtLeast(0))
     }
-    var editing by remember { mutableStateOf((initial as? ListRef.Tasks)?.rosterId) }
+    /** 子頁面：某種編組的項目，或某種勤務的時段（存 ListRef.key） */
+    var editing by remember { mutableStateOf(initial.key.takeIf { initial is ListRef.Tasks || initial is ListRef.Slots }) }
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Item?>(null) }
     var coloring by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val editingRoster = editing?.let(data::roster)
-    val ref: ListRef = if (editingRoster != null) ListRef.Tasks(editingRoster.id) else ListRef.tabs[tab]
+    val subRef = editing?.let(ListRef::parse)?.takeIf {
+        (it is ListRef.Tasks && data.roster(it.rosterId) != null) || (it is ListRef.Slots && data.duty(it.dutyId) != null)
+    }
+    val editingRoster = (subRef as? ListRef.Tasks)?.let { data.roster(it.rosterId) }
+    val editingDuty = (subRef as? ListRef.Slots)?.let { data.duty(it.dutyId) }
+    val ref: ListRef = subRef ?: ListRef.tabs[tab]
     val list = data.list(ref)
-    val unitTitle = if (ref == ListRef.Rosters) "編組" else ref.title
+    val unitTitle = when (ref) {
+        ListRef.Rosters -> "編組"
+        ListRef.Duties -> "勤務"
+        else -> ref.title
+    }
+    val pageTitle = when {
+        editingRoster != null -> "${editingRoster.name}的項目"
+        editingDuty != null -> "${editingDuty.name}的預設時段"
+        else -> "名單設定"
+    }
 
-    BackHandler(enabled = editingRoster != null) { editing = null }
+    BackHandler(enabled = subRef != null) { editing = null }
 
     fun say(message: String, undo: AppData? = null) = scope.launch {
         snackbar.currentSnackbarData?.dismiss()
@@ -122,19 +143,16 @@ fun SettingsScreen(
             Column {
                 TopAppBar(
                     title = {
-                        Text(
-                            if (editingRoster != null) "${editingRoster.name}的項目" else "名單設定",
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Text(pageTitle, fontWeight = FontWeight.Bold)
                     },
                     navigationIcon = {
-                        IconButton(onClick = { if (editingRoster != null) editing = null else onBack() }) {
+                        IconButton(onClick = { if (subRef != null) editing = null else onBack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
-                if (editingRoster == null) {
+                if (subRef == null) {
                     PrimaryScrollableTabRow(
                         selectedTabIndex = tab,
                         containerColor = MaterialTheme.colorScheme.background,
@@ -251,22 +269,25 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            if (ref == ListRef.Rosters) {
+                            if (ref == ListRef.Rosters || ref == ListRef.Duties) {
+                                val isRoster = ref == ListRef.Rosters
                                 Column(Modifier.weight(1f)) {
                                     Text(item.name, style = MaterialTheme.typography.bodyLarge)
                                     Row(
-                                        Modifier.clip(MaterialTheme.shapes.small).clickable { editing = item.id }
+                                        Modifier.clip(MaterialTheme.shapes.small)
+                                            .clickable { editing = (if (isRoster) ListRef.Tasks(item.id) else ListRef.Slots(item.id)).key }
                                             .padding(top = 2.dp, bottom = 2.dp, end = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            "${data.roster(item.id)?.tasks?.size ?: 0} 個項目．編輯",
+                                            if (isRoster) "${data.roster(item.id)?.tasks?.size ?: 0} 個項目．編輯"
+                                            else "${data.duty(item.id)?.slots?.size ?: 0} 個時段．編輯",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                         Icon(
                                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            "編輯${item.name}的項目",
+                                            "編輯${item.name}的" + if (isRoster) "項目" else "時段",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -344,7 +365,7 @@ fun SettingsScreen(
         var text by remember(item.id) { mutableStateOf(item.name) }
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text(if (ref == ListRef.Guard) "修改時間" else "修改名稱") },
+            title = { Text(if (ref is ListRef.Slots) "修改時段" else "修改名稱") },
             text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
                 Button(onClick = { onUpdate { it.rename(ref, item.id, text) }; renaming = null }, enabled = text.isNotBlank()) { Text("儲存") }

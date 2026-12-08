@@ -31,13 +31,17 @@ sealed class ListRef(val key: String, val title: String, val unit: String) {
     data object People : ListRef("people", "人員", "人")
     data object Absence : ListRef("absence", "事故", "項")
     data object Rosters : ListRef("rosters", "編組", "種")
-    data object Guard : ListRef("guard", "衛哨時間", "個時段")
+    data object Duties : ListRef("duties", "勤務", "種")
+    data class Slots(val dutyId: String) : ListRef("slots:$dutyId", "時段", "個時段")
     data class Tasks(val rosterId: String) : ListRef("tasks:$rosterId", "項目", "項")
 
     companion object {
-        val tabs = listOf(People, Absence, Rosters, Guard)
-        fun parse(key: String): ListRef =
-            tabs.firstOrNull { it.key == key } ?: if (key.startsWith("tasks:")) Tasks(key.removePrefix("tasks:")) else People
+        val tabs = listOf(People, Absence, Rosters, Duties)
+        fun parse(key: String): ListRef = tabs.firstOrNull { it.key == key } ?: when {
+            key.startsWith("tasks:") -> Tasks(key.removePrefix("tasks:"))
+            key.startsWith("slots:") -> Slots(key.removePrefix("slots:"))
+            else -> People
+        }
     }
 }
 
@@ -67,15 +71,13 @@ data class AppData(
     val absenceTypes: List<Item> = items("休假", "輪休", "公差", "病假", "事假", "外訓", "住院"),
     val rosters: List<Roster> = defaultRosters(),
     val currentId: String = "r-drill",
-    val guardSlots: List<Item> = items(
-        "06-08", "08-10", "10-12", "12-14", "14-16", "16-18",
-        "18-20", "20-22", "22-24", "00-02", "02-04", "04-06",
-    ),
+    /** 衛哨、餐勤等勤務表，依日期存 */
+    val duties: List<DutyList> = defaultDuties(),
+    /** 複製文字時，編組和勤務之間的分隔線 */
+    val separator: String = DEFAULT_SEPARATOR,
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
     /** 人員 id → 事故類別 id */
     val absences: Map<String, String> = emptyMap(),
-    /** 衛哨時段 id → 站哨人員 id（一個時段可以多人，一個人也可以站多班） */
-    val guard: Map<String, List<String>> = emptyMap(),
     /** 目前在排下午（只在分上下午的編組有作用） */
     val pm: Boolean = false,
 
@@ -87,6 +89,9 @@ data class AppData(
     val drillAssign: Map<String, String>? = null,
     val shootAssign: Map<String, String>? = null,
     val maintAssign: Map<String, String>? = null,
+    // ---- 舊版不分日期的衛哨 ----
+    val guardSlots: List<Item>? = null,
+    val guard: Map<String, List<String>>? = null,
 ) {
     val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay)
     val current: Roster? get() = rosters.firstOrNull { it.id == currentId } ?: rosters.firstOrNull()
@@ -120,12 +125,16 @@ data class AppData(
         (if (split) listOf("上午" to unassignedOf(false), "下午" to unassignedOf(true)) else listOf("" to unassignedOf(false)))
             .filter { it.second.isNotEmpty() }
 
-    /** 該時段站哨的人（照名單順序，事故的人不算）。 */
-    fun guardOf(slotId: String): List<Item> {
-        val ids = guard[slotId].orEmpty().toSet()
-        return present.filter { it.id in ids }
-    }
-    fun guardSlotsOf(personId: String): List<Item> = guardSlots.filter { personId in guard[it.id].orEmpty() }
+    // ---------- 勤務（衛哨、餐勤…），以目前日期為準 ----------
+
+    fun duty(id: String): DutyList? = duties.firstOrNull { it.id == id }
+    fun dutyRows(dutyId: String): List<DutyEntry> = duty(dutyId)?.rows(dateEpochDay).orEmpty()
+    fun peopleOf(entry: DutyEntry): List<Item> = entry.people.mapNotNull { id -> people.firstOrNull { it.id == id } }
+    fun namesOf(entry: DutyEntry): List<String> = peopleOf(entry).map { it.name } + entry.others
+
+    /** 這個人今天排在哪些勤務：(勤務, 第幾列, 列)。 */
+    fun dutiesOf(personId: String): List<Triple<DutyList, Int, DutyEntry>> =
+        duties.flatMap { d -> d.rows(dateEpochDay).mapIndexedNotNull { i, e -> if (personId in e.people) Triple(d, i, e) else null } }
 
     fun roster(id: String): Roster? = rosters.firstOrNull { it.id == id }
 
@@ -133,15 +142,43 @@ data class AppData(
         ListRef.People -> people
         ListRef.Absence -> absenceTypes
         ListRef.Rosters -> rosters.map { Item(it.id, it.name) }
-        ListRef.Guard -> guardSlots
+        ListRef.Duties -> duties.map { Item(it.id, it.name) }
         is ListRef.Tasks -> roster(ref.rosterId)?.tasks.orEmpty()
+        is ListRef.Slots -> duty(ref.dutyId)?.slots.orEmpty()
     }
 
     fun nameOf(id: String): String =
-        (people + absenceTypes + rosters.flatMap { it.tasks } + guardSlots).firstOrNull { it.id == id }?.name ?: ""
+        (people + absenceTypes + rosters.flatMap { it.tasks }).firstOrNull { it.id == id }?.name ?: ""
+
+    /**
+     * 打開 App 時：日期停在過去就跳到今天（先跳再升級，舊版的衛哨才會出現在今天），
+     * 並清掉 60 天前的勤務表。
+     */
+    fun opened(today: Long): AppData {
+        val d = if (dateEpochDay < today) copy(dateEpochDay = today) else this
+        return d.migrated().let { m ->
+            m.copy(duties = m.duties.map { it.copy(days = it.days.filterKeys { day -> day >= today - 60 }) })
+        }
+    }
 
     /** 讀取舊資料時升級：先轉換舊版固定三種編組，再套用新的預設。 */
-    fun migrated(): AppData = fromLegacy().upgradeDefaults()
+    fun migrated(): AppData = fromLegacy().fromUndatedGuard().upgradeDefaults()
+
+    /** 舊版的衛哨不分日期：時段變成衛哨的預設時段，已排的人算在目前日期。 */
+    private fun fromUndatedGuard(): AppData {
+        if (guardSlots == null && guard == null) return this
+        val slots = guardSlots
+        val assigned = guard.orEmpty()
+        val next = duties.map { d ->
+            if (d.id != GUARD_ID) d
+            else {
+                val withSlots = if (slots != null) d.copy(slots = slots.map { it.copy(name = shortTime(it.name), color = null) }) else d
+                val rows = slots.orEmpty().map { DutyEntry(shortTime(it.name), assigned[it.id].orEmpty()) }
+                if (rows.any { !it.isEmpty }) withSlots.copy(days = withSlots.days + (dateEpochDay to rows)) else withSlots
+            }
+        }
+        return copy(duties = next, guardSlots = null, guard = null)
+    }
 
     /**
      * 只改還是舊預設、使用者沒動過的部分：
@@ -155,7 +192,7 @@ data class AppData(
                 else -> r
             }
         },
-        guardSlots = guardSlots.map { it.copy(name = shortTime(it.name)) },
+        duties = duties.map { d -> d.copy(slots = d.slots.map { it.copy(name = shortTime(it.name)) }) },
     )
 
     /** 舊版資料（操課／射擊／週保養三種固定編組）轉成新的編組清單。 */
@@ -195,7 +232,10 @@ data class AppData(
     /** 這些人不在營：從所有編組和衛哨中拿掉。 */
     private fun release(ids: Set<String>) = copy(
         rosters = rosters.map { it.copy(assign = it.assign - ids, pmAssign = it.pmAssign - ids) },
-        guard = guard.mapValues { (_, l) -> l.filter { it !in ids } },
+        duties = duties.map { d ->
+            val today = d.days[dateEpochDay] ?: return@map d
+            d.copy(days = d.days + (dateEpochDay to today.map { e -> e.copy(people = e.people.filter { it !in ids }) }))
+        },
     )
 
     fun select(rosterId: String): AppData = copy(currentId = rosterId)
@@ -247,28 +287,55 @@ data class AppData(
         return withAssign(next)
     }
 
+    fun setSeparator(s: String): AppData = copy(separator = s.trim())
+
     fun clearAssign(): AppData = withAssign(emptyMap())
     fun clearAbsences(): AppData = copy(absences = emptyMap())
 
-    /** 衛哨時段的人改成 selected（只收在營人員，照名單順序）。 */
-    fun setGuardMembers(slotId: String, selected: Set<String>): AppData {
-        val ids = present.map { it.id }.filter { it in selected }
-        return copy(guard = if (ids.isEmpty()) guard - slotId else guard + (slotId to ids))
+    private fun updateDuty(id: String, f: (DutyList) -> DutyList) = copy(duties = duties.map { if (it.id == id) f(it) else it })
+
+    /** 改今天某種勤務的所有列（第一次改時，從預設時段建立今天的表）。 */
+    private fun updateRows(dutyId: String, f: (List<DutyEntry>) -> List<DutyEntry>) =
+        updateDuty(dutyId) { d -> d.copy(days = d.days + (dateEpochDay to f(d.rows(dateEpochDay)))) }
+
+    /** 某一列改成這些人（名單內照名單順序；名單外的名字另外保留）。 */
+    fun setDutyRow(dutyId: String, index: Int, label: String, selected: Set<String>, others: List<String>): AppData =
+        updateRows(dutyId) { rows ->
+            if (index !in rows.indices) rows
+            else rows.toMutableList().also {
+                it[index] = DutyEntry(label.trim().ifEmpty { rows[index].label }, people.map { p -> p.id }.filter { id -> id in selected }, others)
+            }
+        }
+
+    fun toggleDuty(dutyId: String, index: Int, personId: String): AppData = updateRows(dutyId) { rows ->
+        rows.mapIndexed { i, e ->
+            if (i != index) e
+            else if (personId in e.people) e.copy(people = e.people - personId)
+            else e.copy(people = people.map { it.id }.filter { it in e.people || it == personId })
+        }
     }
 
-    fun toggleGuard(slotId: String, personId: String): AppData {
-        val cur = guard[slotId].orEmpty().toSet()
-        return setGuardMembers(slotId, if (personId in cur) cur - personId else cur + personId)
-    }
+    fun addDutyRow(dutyId: String, label: String, selected: Set<String> = emptySet(), others: List<String> = emptyList()): AppData =
+        if (label.isBlank()) this
+        else updateRows(dutyId) { it + DutyEntry(label.trim(), people.map { p -> p.id }.filter { id -> id in selected }, others) }
 
-    fun clearGuard(): AppData = copy(guard = emptyMap())
+    fun removeDutyRow(dutyId: String, index: Int): AppData = updateRows(dutyId) { rows -> rows.filterIndexed { i, _ -> i != index } }
+
+    /** 今天的勤務表回到預設的空白時段。 */
+    fun clearDutyDay(dutyId: String? = null): AppData =
+        copy(duties = duties.map { d -> if (dutyId == null || d.id == dutyId) d.copy(days = d.days - dateEpochDay) else d })
+
+    /** 貼上的整週名單：有出現的日期整天換成新的內容。 */
+    fun importDuty(dutyId: String, parsed: Map<Long, List<DutyEntry>>): AppData = updateDuty(dutyId) { it.copy(days = it.days + parsed) }
 
     // ---------- 清單管理 ----------
 
     private fun withList(ref: ListRef, list: List<Item>): AppData = when (ref) {
         ListRef.People -> copy(people = list)
         ListRef.Absence -> copy(absenceTypes = list)
-        ListRef.Guard -> copy(guardSlots = list)
+        // 勤務清單：保留原本的時段與每天的內容
+        ListRef.Duties -> copy(duties = list.map { item -> duty(item.id)?.copy(name = item.name) ?: DutyList(item.id, item.name) })
+        is ListRef.Slots -> updateDuty(ref.dutyId) { it.copy(slots = list) }
         // 編組清單：保留原本的項目與分配，只更新名字、順序；新的編組從空白開始
         ListRef.Rosters -> copy(rosters = list.map { item -> roster(item.id)?.copy(name = item.name) ?: Roster(item.id, item.name) })
         is ListRef.Tasks -> updateRoster(ref.rosterId) { it.copy(tasks = list) }
@@ -305,7 +372,7 @@ data class AppData(
         return when (ref) {
             ListRef.People -> d.release(setOf(id)).copy(absences = absences - id)
             ListRef.Absence -> d.copy(absences = absences.filterValues { it != id })
-            ListRef.Guard -> d.copy(guard = guard - id)
+            ListRef.Duties, is ListRef.Slots -> d
             ListRef.Rosters -> if (currentId == id) d.copy(currentId = d.rosters.first().id) else d
             is ListRef.Tasks -> d.updateRoster(ref.rosterId) { r ->
                 r.copy(assign = r.assign.filterValues { it != id }, pmAssign = r.pmAssign.filterValues { it != id })
@@ -316,29 +383,30 @@ data class AppData(
     // ---------- 輸出文字 ----------
 
     fun toText(): String = buildString {
-        appendLine("${mmdd(date)} $title")
+        append("${mmdd(date)}（${weekday(date)}） $title")
+        appendLine()
         append("實到：$actual　應到：$expected　事故：$absentCount")
 
         val absentGroups = absenceTypes.map { it to absentOf(it.id) }.filter { it.second.isNotEmpty() }
         if (absentGroups.isNotEmpty()) {
             appendLine()
-            appendLine()
-            append("【事故】")
             for ((t, ps) in absentGroups) {
                 appendLine()
                 append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
             }
         }
 
-        val halves = if (split) listOf("【上午】" to false, "【下午】" to true) else listOf("【編組】" to false)
+        val halves = if (split) listOf("【上午】" to false, "【下午】" to true) else listOf("" to false)
         for ((header, half) in halves) {
             val a = assignOf(half)
             val taskGroups = tasks.map { t -> t to present.filter { a[it.id] == t.id } }.filter { it.second.isNotEmpty() }
             val left = unassignedOf(half)
             if (taskGroups.isEmpty() && left.isEmpty()) continue
             appendLine()
-            appendLine()
-            append(header)
+            if (header.isNotEmpty()) {
+                appendLine()
+                append(header)
+            }
             for ((t, ps) in taskGroups) {
                 appendLine()
                 append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
@@ -349,14 +417,16 @@ data class AppData(
             }
         }
 
-        val guardGroups = guardSlots.map { it to guardOf(it.id) }.filter { it.second.isNotEmpty() }
-        if (guardGroups.isNotEmpty()) {
+        // 衛哨、餐勤等：每一種前面加分隔線
+        for (d in duties) {
+            val rows = dutyRows(d.id).filterNot { it.isEmpty }
+            if (rows.isEmpty()) continue
             appendLine()
-            appendLine()
-            append("【衛哨】")
-            for ((t, ps) in guardGroups) {
+            if (separator.isBlank()) appendLine() else appendLine(separator)
+            append("【${d.name}】")
+            for (e in rows) {
                 appendLine()
-                append("${t.name}：${ps.joinToString("、") { it.name }}")
+                append("${e.label}：${namesOf(e).joinToString("、")}")
             }
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -33,14 +34,17 @@ class ScreensTest {
 
     private fun demo(): AppData {
         var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()).select("r-shoot")
-        fun id(n: String) = (d.people + d.absenceTypes + d.tasks + d.guardSlots).first { it.name == n }.id
+        fun id(n: String) = (d.people + d.absenceTypes + d.tasks).first { it.name == n }.id
         d = d.setAbsenceMembers(id("休假"), setOf(id("陳志明"), id("林建宏")))
         d = d.setAbsenceMembers(id("公差"), setOf(id("黃俊傑")))
         d = d.setTaskMembers(id("佈置靶場勤務"), setOf(id("張家豪"), id("李承翰"), id("王冠宇"), id("吳宗翰"), id("劉彥廷")))
         d = d.setTaskMembers(id("第一波"), setOf(id("蔡宇軒"), id("楊柏翰"), id("許哲瑋"), id("鄭凱文")))
         d = d.setTaskMembers(id("第二波"), setOf(id("謝昀廷"), id("郭子豪")))
-        d = d.setGuardMembers(id("06-08"), setOf(id("洪偉倫")))
-        d = d.setGuardMembers(id("08-10"), setOf(id("邱品睿"), id("曾冠廷")))
+        d = d.importDuty(
+            GUARD_ID,
+            parseDuty("12/8\n06-08 洪偉倫\n08-10 邱品睿、曾冠廷\n10-12 張三豐", d.people, emptyList(), d.date).days,
+        )
+        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(id("廖育誠")), emptyList())
         return d
     }
 
@@ -78,6 +82,22 @@ class ScreensTest {
         compose.onNodeWithText("邱品睿").performClick()
         compose.mainClock.advanceTimeBy(1500)
         captureScreenRoboImage("build/screens/08_person.png")
+    }
+
+    @Test fun dutyRow() {
+        var data by mutableStateOf(demo())
+        compose.setContent { RosterTheme { MainScreen(data = data, onUpdate = { data = it(data) }, onOpenSettings = {}) } }
+        compose.onNodeWithContentDescription("編輯衛哨08-10").performClick()
+        compose.mainClock.advanceTimeBy(1500)
+        captureScreenRoboImage("build/screens/11_duty_row.png")
+    }
+
+    @Test fun pasteWeek() {
+        var data by mutableStateOf(demo())
+        compose.setContent { RosterTheme { MainScreen(data = data, onUpdate = { data = it(data) }, onOpenSettings = {}) } }
+        compose.onAllNodesWithText("貼上整週")[0].performClick()
+        compose.mainClock.advanceTimeBy(1500)
+        captureScreenRoboImage("build/screens/12_paste.png")
     }
 
     @Test fun settings() {

@@ -13,7 +13,7 @@ class LogicTest {
         return d.addNames(ListRef.People, "甲\n乙、丙，丁\n戊\n己").first
     }
     private fun AppData.id(name: String) =
-        (people + absenceTypes + rosters.map { Item(it.id, it.name) } + guardSlots).firstOrNull { it.name == name }?.id
+        (people + absenceTypes + rosters.map { Item(it.id, it.name) }).firstOrNull { it.name == name }?.id
             ?: current!!.tasks.first { it.name == name }.id
     private fun AppData.on(rosterName: String) = select(id(rosterName))
     private fun shoot() = base().on("射擊編組")
@@ -96,7 +96,7 @@ class LogicTest {
         assertTrue(d.tasks.isEmpty())
         d = d.addNames(ListRef.Tasks(d.currentId), "第一組\n第二組").first
         d = d.setTaskMembers(d.id("第一組"), setOf(d.id("甲")))
-        assertTrue(d.toText().startsWith("12/08 夜間演習編組\n"))
+        assertTrue(d.toText().startsWith("12/08（二） 夜間演習編組\n"))
         assertTrue(d.toText().contains("第一組（1）：甲"))
         // 改名：自動補「編組」，項目和分配保留
         d = d.rename(ListRef.Rosters, d.currentId, "夜訓")
@@ -130,10 +130,9 @@ class LogicTest {
         d = d.setTaskMembers(d.id("第二波"), setOf(d.id("丙"), d.id("丁"), d.id("戊"), d.id("己")))
         assertEquals(
             """
-            12/08 射擊編組
+            12/08（二） 射擊編組
             實到：4　應到：6　事故：2
 
-            【事故】
             休假（2）：甲、乙
 
             【上午】
@@ -172,7 +171,8 @@ class LogicTest {
         assertFalse(d.split)
         assertFalse(d.isPm)
         d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
-        assertTrue(d.toText().contains("【編組】\n第一波（1）：甲"))
+        assertEquals("12/08（二） 射擊編組\n實到：6　應到：6　事故：0\n\n第一波（1）：甲\n未分配（5）：乙、丙、丁、戊、己", d.toText())
+        assertFalse(d.toText().contains("【編組】"))
         assertFalse(d.toText().contains("【上午】"))
         assertEquals(listOf("" to 5), d.missing.map { it.first to it.second.size })
     }
@@ -192,7 +192,7 @@ class LogicTest {
         assertTrue(d.tasks.isEmpty())
         assertTrue(d.unassigned.isEmpty())
         d = d.setAbsenceMembers(d.id("休假"), setOf(d.id("甲")))
-        assertEquals("12/08 操課編組\n實到：5　應到：6　事故：1\n\n【事故】\n休假（1）：甲", d.toText())
+        assertEquals("12/08（二） 操課編組\n實到：5　應到：6　事故：1\n\n休假（1）：甲", d.toText())
     }
 
     @Test fun shootingStartsWithRangeSetup() {
@@ -200,7 +200,7 @@ class LogicTest {
     }
 
     @Test fun guardTimesSkipZeroMinutes() {
-        assertEquals("06-08", base().guardSlots.first().name)
+        assertEquals("06-08", base().dutyRows(GUARD_ID).first().label)
         assertEquals("06-08", shortTime("0600-0800"))
         assertEquals("0630-0830", shortTime("0630-0830"))
         assertEquals("夜哨", shortTime("夜哨"))
@@ -208,17 +208,117 @@ class LogicTest {
 
     @Test fun guardSchedule() {
         var d = base()
-        val s1 = d.id("06-08"); val s2 = d.id("22-24")
-        d = d.setGuardMembers(s1, setOf(d.id("乙"), d.id("甲")))
-        d = d.toggleGuard(s2, d.id("甲"))
-        assertEquals(listOf("甲", "乙"), d.guardOf(s1).map { it.name })
-        assertTrue(d.toText().endsWith("【衛哨】\n06-08：甲、乙\n22-24：甲"))
-        d = d.markAbsent(d.id("甲"), d.id("休假"))
-        assertEquals(listOf("乙"), d.guardOf(s1).map { it.name })
-        d = d.rename(ListRef.Guard, s1, "0630-0830")
-        assertTrue(d.toText().contains("0630-0830：乙"))
-        d = d.remove(ListRef.Guard, s1)
+        val g = GUARD_ID
+        // 還沒排的日期：列出預設時段，文字不輸出
+        assertEquals(12, d.dutyRows(g).size)
         assertFalse(d.toText().contains("【衛哨】"))
+        d = d.setDutyRow(g, 0, "06-08", setOf(d.id("乙"), d.id("甲")), emptyList())
+        d = d.toggleDuty(g, 8, d.id("甲"))
+        assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
+        assertEquals(
+            "12/08（二） 操課編組\n實到：6　應到：6　事故：0\n—————————\n【衛哨】\n06-08：甲、乙\n22-24：甲",
+            d.toText(),
+        )
+        assertEquals(listOf("06-08", "22-24"), d.dutiesOf(d.id("甲")).map { it.third.label })
+        // 再點一次取消
+        d = d.toggleDuty(g, 8, d.id("甲"))
+        assertEquals(listOf("06-08"), d.dutiesOf(d.id("甲")).map { it.third.label })
+        // 事故的人從今天的勤務拿掉
+        d = d.markAbsent(d.id("甲"), d.id("休假"))
+        assertEquals(listOf("乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
+        // 改時段名稱、名單外的名字保留
+        d = d.setDutyRow(g, 0, "0630-0830", setOf(d.id("乙")), listOf("王大明"))
+        assertTrue(d.toText().endsWith("【衛哨】\n0630-0830：乙、王大明"))
+        // 新增、刪除一列
+        d = d.addDutyRow(g, "夜哨", setOf(d.id("丙")))
+        assertEquals("夜哨", d.dutyRows(g).last().label)
+        assertEquals(listOf("丙"), d.peopleOf(d.dutyRows(g).last()).map { it.name })
+        assertEquals(d, d.addDutyRow(g, "  "))
+        d = d.removeDutyRow(g, 0)
+        assertFalse(d.toText().contains("0630-0830"))
+        assertTrue(d.toText().endsWith("【衛哨】\n夜哨：丙"))
+        // 清除今天：回到預設空白時段
+        d = d.clearDutyDay()
+        assertEquals(12, d.dutyRows(g).size)
+        assertFalse(d.toText().contains("【衛哨】"))
+    }
+
+    @Test fun dutiesAreKeptPerDate() {
+        var d = base()
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        val tomorrow = d.copy(dateEpochDay = d.dateEpochDay + 1)
+        assertTrue(tomorrow.dutyRows(GUARD_ID).all { it.isEmpty })
+        assertFalse(tomorrow.toText().contains("【衛哨】"))
+        assertEquals(listOf("甲"), tomorrow.copy(dateEpochDay = d.dateEpochDay).peopleOf(d.dutyRows(GUARD_ID)[0]).map { it.name })
+        // 事故只影響目前這天
+        val other = tomorrow.markAbsent(d.id("甲"), d.id("休假")).copy(dateEpochDay = d.dateEpochDay)
+        assertEquals(listOf("甲"), other.peopleOf(other.dutyRows(GUARD_ID)[0]).map { it.name })
+    }
+
+    @Test fun separatorAndDutiesGoAfterRoster() {
+        var d = shoot()
+        d = d.setTaskMembers(d.id("第一波"), d.people.map { it.id }.toSet())
+        d = d.setPm(true).setTaskMembers(d.id("第二波"), d.people.map { it.id }.toSet())
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(d.id("乙"), d.id("丙")), emptyList())
+        val body = """
+            12/08（二） 射擊編組
+            實到：6　應到：6　事故：0
+
+            【上午】
+            第一波（6）：甲、乙、丙、丁、戊、己
+
+            【下午】
+            第二波（6）：甲、乙、丙、丁、戊、己
+        """.trimIndent()
+        assertEquals("$body\n—————————\n【衛哨】\n06-08：甲\n—————————\n【餐勤】\n午餐：乙、丙", d.toText())
+        assertEquals("$body\n＝＝＝\n【衛哨】\n06-08：甲\n＝＝＝\n【餐勤】\n午餐：乙、丙", d.setSeparator(" ＝＝＝ ").toText())
+        // 空白分隔線：只空一行
+        assertEquals("$body\n\n【衛哨】\n06-08：甲\n\n【餐勤】\n午餐：乙、丙", d.setSeparator("").toText())
+    }
+
+    @Test fun weekdayInTitle() {
+        val days = (0L..6L).map { base().copy(dateEpochDay = LocalDate.of(2026, 12, 7).toEpochDay() + it).toText().lines().first() }
+        assertEquals(
+            listOf("一", "二", "三", "四", "五", "六", "日").mapIndexed { i, w -> "12/%02d（$w） 操課編組".format(7 + i) },
+            days,
+        )
+    }
+
+    @Test fun dutyListsAreEditable() {
+        var d = base()
+        assertEquals(listOf("衛哨", "餐勤"), d.list(ListRef.Duties).map { it.name })
+        d = d.addNames(ListRef.Duties, "公差").first
+        val extra = d.duties.last().id
+        assertTrue(d.dutyRows(extra).isEmpty())
+        d = d.addNames(ListRef.Slots(extra), "上午\n下午").first
+        assertEquals(listOf("上午", "下午"), d.dutyRows(extra).map { it.label })
+        d = d.setDutyRow(extra, 1, "下午", setOf(d.id("丁")), emptyList())
+        assertTrue(d.toText().endsWith("【公差】\n下午：丁"))
+        // 改名、排序不影響已經排好的內容
+        d = d.rename(ListRef.Duties, extra, "打掃")
+        d = d.move(ListRef.Duties, extra, -2)
+        assertEquals("打掃", d.duties.first().name)
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        assertTrue(d.toText().endsWith("—————————\n【打掃】\n下午：丁\n—————————\n【衛哨】\n06-08：甲"))
+        // 預設時段改了，已經排的日期不變；新的日期用新的時段
+        d = d.rename(ListRef.Slots(GUARD_ID), d.duty(GUARD_ID)!!.slots[0].id, "0630-0830")
+        assertEquals("06-08", d.dutyRows(GUARD_ID).first().label)
+        assertEquals("0630-0830", d.copy(dateEpochDay = d.dateEpochDay + 1).dutyRows(GUARD_ID).first().label)
+        d = d.remove(ListRef.Duties, extra)
+        assertFalse(d.toText().contains("打掃"))
+    }
+
+    @Test fun importReplacesOnlyPastedDays() {
+        var d = base()
+        val today = d.dateEpochDay
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        d = d.copy(dateEpochDay = today + 1).setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("乙")), emptyList()).copy(dateEpochDay = today)
+        val parsed = parseDuty("12/9\n08-10 丙", d.people, d.duty(GUARD_ID)!!.slots.map { it.name }, d.date)
+        d = d.importDuty(GUARD_ID, parsed.days)
+        assertEquals(listOf("甲"), d.peopleOf(d.dutyRows(GUARD_ID)[0]).map { it.name })
+        val next = d.copy(dateEpochDay = today + 1)
+        assertEquals(listOf(DutyEntry("08-10", listOf(d.id("丙")))), next.dutyRows(GUARD_ID))
     }
 
     @Test fun migratesOldSavedData() {
@@ -241,7 +341,7 @@ class LogicTest {
         assertEquals(listOf("擦槍"), d.roster("r-maint")!!.tasks.map { it.name })
         assertEquals(5, d.rosters.size)
         assertEquals(null, d.drillTasks)
-        assertEquals("06-08", d.guardSlots.first().name)
+        assertEquals("06-08", d.duty(GUARD_ID)!!.slots.first().name)
         // 存回去再讀，不會重複轉換
         val again = json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), d)).migrated()
         assertEquals(d, again)
@@ -263,11 +363,61 @@ class LogicTest {
         assertTrue(d.roster("r-drill")!!.tasks.isEmpty())
         assertEquals("佈置靶場勤務", d.roster("r-shoot")!!.tasks.first().name)
         assertEquals(mapOf("p1" to items("第一波").first().id), d.roster("r-shoot")!!.assign)
-        assertEquals(listOf("06-08", "0630-0830"), d.guardSlots.map { it.name })
+        assertEquals(listOf("06-08", "0630-0830"), d.duty(GUARD_ID)!!.slots.map { it.name })
         // 使用者改過的不動
         val custom = AppData(rosters = defaultRosters().map { if (it.id == "r-drill") it.copy(tasks = items("自訂")) else it }).migrated()
         assertEquals(listOf("自訂"), custom.roster("r-drill")!!.tasks.map { it.name })
         // 再跑一次結果不變
         assertEquals(d, d.migrated())
+    }
+
+    @Test fun migratesUndatedGuardFromLastVersion() {
+        // 上一版：衛哨時段與人員不分日期
+        val old = """
+            {"people":[{"id":"p1","name":"甲"},{"id":"p2","name":"乙"}],
+             "dateEpochDay":${LocalDate.of(2026, 12, 8).toEpochDay()},
+             "guardSlots":[{"id":"g1","name":"06-08"},{"id":"g2","name":"0800-1000"},{"id":"g3","name":"夜哨"}],
+             "guard":{"g1":["p2","p1"],"g3":["p2"]}}
+        """.trimIndent()
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+        val d = json.decodeFromString<AppData>(old).migrated()
+        assertEquals(listOf("06-08", "08-10", "夜哨"), d.duty(GUARD_ID)!!.slots.map { it.name })
+        assertEquals(
+            listOf(DutyEntry("06-08", listOf("p2", "p1")), DutyEntry("08-10"), DutyEntry("夜哨", listOf("p2"))),
+            d.dutyRows(GUARD_ID),
+        )
+        assertTrue(d.toText().endsWith("【衛哨】\n06-08：乙、甲\n夜哨：乙"))
+        assertEquals(null, d.guardSlots)
+        assertEquals(null, d.guard)
+        val again = json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), d)).migrated()
+        assertEquals(d, again)
+        // 沒人站哨的舊資料：只帶入時段，不建立當天的表
+        val empty = json.decodeFromString<AppData>("""{"guardSlots":[{"id":"g1","name":"0600-0800"}],"guard":{}}""").migrated()
+        assertEquals(listOf("06-08"), empty.duty(GUARD_ID)!!.slots.map { it.name })
+        assertTrue(empty.duty(GUARD_ID)!!.days.isEmpty())
+    }
+
+    @Test fun openingJumpsToTodayBeforeMigratingGuard() {
+        val today = LocalDate.of(2026, 12, 10).toEpochDay()
+        val old = AppData(
+            people = listOf(Item("p1", "甲")),
+            dateEpochDay = today - 3,
+            guardSlots = listOf(Item("g1", "06-08")),
+            guard = mapOf("g1" to listOf("p1")),
+        )
+        val d = old.opened(today)
+        assertEquals(today, d.dateEpochDay)
+        assertEquals(listOf("甲"), d.peopleOf(d.dutyRows(GUARD_ID)[0]).map { it.name })
+        // 未來的日期不動
+        assertEquals(today + 2, old.copy(dateEpochDay = today + 2).opened(today).dateEpochDay)
+    }
+
+    @Test fun oldDutyDaysArePruned() {
+        val today = LocalDate.of(2026, 12, 10).toEpochDay()
+        var d = AppData(people = listOf(Item("p1", "甲")), dateEpochDay = today - 90)
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf("p1"), emptyList())
+        d = d.copy(dateEpochDay = today - 5).setDutyRow(GUARD_ID, 0, "06-08", setOf("p1"), emptyList())
+        d = d.copy(dateEpochDay = today + 3).setDutyRow(GUARD_ID, 0, "06-08", setOf("p1"), emptyList())
+        assertEquals(setOf(today - 5, today + 3), d.opened(today).duty(GUARD_ID)!!.days.keys)
     }
 }

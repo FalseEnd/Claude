@@ -46,7 +46,9 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +76,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,18 +97,20 @@ import tw.drill.roster.AppData
 import tw.drill.roster.Item
 import tw.drill.roster.ListRef
 import tw.drill.roster.Roster
+import tw.drill.roster.GUARD_ID
+import tw.drill.roster.MEAL_ID
 import tw.drill.roster.mmdd
+import java.time.LocalDate
 import tw.drill.roster.weekday
 
 /** 選人視窗要編輯的對象。 */
 sealed interface PickTarget {
     data class Absence(val typeId: String) : PickTarget
     data class Task(val taskId: String) : PickTarget
-    data class Guard(val slotId: String) : PickTarget
 }
 
 /** 主畫面左右留白 */
-private val Gutter = 20.dp
+internal val Gutter = 20.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -125,6 +130,9 @@ fun MainScreen(
     var showDate by remember { mutableStateOf(false) }
     var showAuto by remember { mutableStateOf(false) }
     var pendingSend by remember { mutableStateOf<(() -> Unit)?>(null) }
+    /** 正在改的勤務列：(勤務 id, 第幾列；null＝新增) */
+    var dutyEdit by remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    var pasting by remember { mutableStateOf<String?>(null) }
 
     /** 改資料並顯示可以復原的提示。 */
     fun act(message: String, f: (AppData) -> AppData) {
@@ -179,7 +187,7 @@ fun MainScreen(
                     onSettings = { onOpenSettings(null) },
                     onClearAbsences = { act("已清除事故") { it.clearAbsences() } },
                     onClearAssign = { act("已清除${data.title}$half") { it.clearAssign() } },
-                    onClearGuard = { act("已清除衛哨") { it.clearGuard() } },
+                    onClearDuties = { act("已清除今天的勤務") { it.clearDutyDay() } },
                     onToggleSplit = { data.current?.let { r -> onUpdate { it.setSplit(r.id, !r.split) } } },
                 )
             }
@@ -306,18 +314,32 @@ fun MainScreen(
                 item(key = "no-tasks") { NoTasksNote(data, Modifier.animateItem()) }
             }
 
-            // ---------- 衛哨 ----------
-            item(key = "guard-title") {
-                SectionHeader(
-                    icon = Icons.Outlined.Shield,
-                    title = "衛哨",
-                    meta = "${data.guardSlots.count { data.guardOf(it.id).isNotEmpty() }} / ${data.guardSlots.size}",
-                    tint = MaterialTheme.colorScheme.secondary,
-                    action = "編輯時段" to { onOpenSettings(ListRef.Guard) },
-                )
-            }
-            item(key = "guard") {
-                GuardCard(data = data, onSlot = { picker = PickTarget.Guard(it) }, onAddSlot = { onOpenSettings(ListRef.Guard) })
+            // ---------- 衛哨、餐勤…（今天） ----------
+            data.duties.forEach { d ->
+                item(key = "duty-title-${d.id}") {
+                    val rows = data.dutyRows(d.id)
+                    SectionHeader(
+                        icon = when (d.id) {
+                            GUARD_ID -> Icons.Outlined.Shield
+                            MEAL_ID -> Icons.Outlined.Restaurant
+                            else -> Icons.Outlined.TaskAlt
+                        },
+                        title = d.name,
+                        meta = if (rows.isEmpty()) "" else "${rows.count { !it.isEmpty }} / ${rows.size}",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        action = "貼上整週" to { pasting = d.id },
+                    )
+                }
+                item(key = "duty-${d.id}") {
+                    DutyCard(
+                        data = data,
+                        duty = d,
+                        onRow = { i -> dutyEdit = d.id to i },
+                        onAddRow = { dutyEdit = d.id to null },
+                        onSlots = { onOpenSettings(ListRef.Slots(d.id)) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
     }
@@ -370,26 +392,6 @@ fun MainScreen(
                 )
             }
         }
-        is PickTarget.Guard -> {
-            val slot = data.guardSlots.firstOrNull { it.id == target.slotId }
-            if (slot == null) picker = null else {
-                PickerSheet(
-                    title = "衛哨 ${slot.name}",
-                    groups = listOf("在營人員" to data.present),
-                    initial = data.guardOf(slot.id).map { it.id }.toSet(),
-                    statusOf = { p ->
-                        data.guardSlotsOf(p.id).filter { it.id != slot.id }.joinToString(" ") { it.name }.ifEmpty { null }
-                    },
-                    quickLabel = null,
-                    quickIds = emptySet(),
-                    onDismiss = { picker = null },
-                    onConfirm = { sel ->
-                        onUpdate { it.setGuardMembers(slot.id, sel) }
-                        picker = null
-                    },
-                )
-            }
-        }
     }
 
     personSheet?.let { id ->
@@ -402,7 +404,7 @@ fun MainScreen(
                 onDismiss = { personSheet = null },
                 onAssign = { taskId -> onUpdate { it.markAbsent(id, null).assignOne(id, taskId) }; personSheet = null },
                 onAbsent = { typeId -> onUpdate { it.markAbsent(id, typeId) }; personSheet = null },
-                onToggleGuard = { slotId -> onUpdate { it.markAbsent(id, null).toggleGuard(slotId, id) } },
+                onToggleDuty = { dutyId, i -> onUpdate { it.markAbsent(id, null).toggleDuty(dutyId, i, id) } },
                 onColor = { key -> onUpdate { it.setColor(id, key) } },
             )
         }
@@ -412,10 +414,57 @@ fun MainScreen(
         PreviewSheet(
             text = data.toText(),
             unassigned = data.missing.sumOf { it.second.size },
+            separator = data.separator,
+            showSeparator = data.duties.any { d -> data.dutyRows(d.id).any { !it.isEmpty } },
+            onSeparator = { sep -> onUpdate { it.setSeparator(sep) } },
             onDismiss = { showPreview = false },
             onCopy = { showPreview = false; guarded(doCopy) },
             onShare = { showPreview = false; guarded(doShare) },
         )
+    }
+
+    dutyEdit?.let { (dutyId, index) ->
+        val duty = data.duty(dutyId)
+        if (duty == null) dutyEdit = null else key(dutyId, index) {
+            DutyRowSheet(
+                data = data,
+                duty = duty,
+                index = index,
+                onDismiss = { dutyEdit = null },
+                onSave = { label, sel, others ->
+                    onUpdate {
+                        if (index == null) it.addDutyRow(dutyId, label, sel, others)
+                        else it.setDutyRow(dutyId, index, label, sel, others)
+                    }
+                    dutyEdit = null
+                },
+                onDelete = {
+                    val label = index?.let { data.dutyRows(dutyId).getOrNull(it)?.label }.orEmpty()
+                    dutyEdit = null
+                    if (index != null) act("已刪除${duty.name} $label") { it.removeDutyRow(dutyId, index) }
+                },
+            )
+        }
+    }
+
+    pasting?.let { dutyId ->
+        val duty = data.duty(dutyId)
+        if (duty == null) pasting = null else {
+            PasteDutySheet(
+                data = data,
+                duty = duty,
+                onDismiss = { pasting = null },
+                onImport = { days ->
+                    pasting = null
+                    val range = days.keys.sorted().let { k ->
+                        val a = LocalDate.ofEpochDay(k.first()); val b = LocalDate.ofEpochDay(k.last())
+                        if (k.size == 1) mmdd(a) else "${mmdd(a)}～${mmdd(b)}"
+                    }
+                    val note = if (data.dateEpochDay in days) "" else "（不含今天這頁的日期，換日期就看得到）"
+                    act("已加入 $range 的${duty.name}$note") { it.importDuty(dutyId, days) }
+                },
+            )
+        }
     }
 
     if (showAuto) {
@@ -472,7 +521,7 @@ private fun Header(
     onSettings: () -> Unit,
     onClearAbsences: () -> Unit,
     onClearAssign: () -> Unit,
-    onClearGuard: () -> Unit,
+    onClearDuties: () -> Unit,
     onToggleSplit: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -515,9 +564,9 @@ private fun Header(
                         onClick = { menu = false; onClearAssign() },
                     )
                     DropdownMenuItem(
-                        text = { Text("清除衛哨") },
+                        text = { Text("清除今天的勤務") },
                         leadingIcon = { Icon(Icons.Outlined.Shield, null) },
-                        onClick = { menu = false; onClearGuard() },
+                        onClick = { menu = false; onClearDuties() },
                     )
                 }
             }
@@ -635,7 +684,7 @@ private fun SectionHeader(
 
 /** 白底細框的分組卡片，裡面一列一列用細線隔開。 */
 @Composable
-private fun GroupedCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun GroupedCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
@@ -648,7 +697,7 @@ private fun GroupedCard(modifier: Modifier = Modifier, content: @Composable () -
 }
 
 @Composable
-private fun RowDivider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+internal fun RowDivider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -831,47 +880,6 @@ private fun NoTasksNote(data: AppData, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.padding(horizontal = Gutter),
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun GuardCard(data: AppData, onSlot: (String) -> Unit, onAddSlot: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    GroupedCard {
-        if (data.guardSlots.isEmpty()) {
-            TextButton(onClick = onAddSlot, modifier = Modifier.padding(8.dp)) { Text("還沒有衛哨時段，點這裡新增") }
-        }
-        data.guardSlots.forEachIndexed { i, slot ->
-            if (i > 0) RowDivider()
-            val people = data.guardOf(slot.id)
-            Row(
-                Modifier.fillMaxWidth().clickable { onSlot(slot.id) }.heightIn(min = 52.dp)
-                    .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    slot.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (people.isEmpty()) cs.outline else cs.onSurface,
-                    modifier = Modifier.width(88.dp),
-                )
-                if (people.isEmpty()) {
-                    Text("—", style = MaterialTheme.typography.bodyMedium, color = cs.outline, modifier = Modifier.weight(1f))
-                } else {
-                    FlowRow(
-                        Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        people.forEach { p -> NameChip(p, cs.secondaryContainer) { onSlot(slot.id) } }
-                    }
-                }
-                IconButton(onClick = { onSlot(slot.id) }) {
-                    Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "選擇${slot.name}衛哨人員", tint = cs.onSurfaceVariant)
-                }
-            }
-        }
-    }
 }
 
 @Composable

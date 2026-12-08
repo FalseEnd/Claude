@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import tw.drill.roster.AppData
 import tw.drill.roster.Item
+import tw.drill.roster.SEPARATORS
 
 /**
  * 從名單點選人員。groups 依序顯示（例如「待分配」「已在其他組」），
@@ -169,7 +173,7 @@ fun PickerSheet(
 }
 
 @Composable
-private fun SelectChip(person: Item, status: String?, selected: Boolean, onClick: () -> Unit) {
+fun SelectChip(person: Item, status: String?, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val extra = LocalExtra.current
     val name = person.name
@@ -211,7 +215,7 @@ fun PersonSheet(
     onDismiss: () -> Unit,
     onAssign: (String?) -> Unit,
     onAbsent: (String?) -> Unit,
-    onToggleGuard: (String) -> Unit,
+    onToggleDuty: (dutyId: String, index: Int) -> Unit,
     onColor: (String?) -> Unit,
 ) {
     val absentType = data.absences[person.id]
@@ -261,18 +265,20 @@ fun PersonSheet(
                 }
             }
 
-            if (data.guardSlots.isNotEmpty()) {
+            // 今天的衛哨、餐勤…（可複選）
+            data.duties.forEach { d ->
+                val rows = data.dutyRows(d.id)
+                if (rows.isEmpty()) return@forEach
                 Spacer(Modifier.height(24.dp))
-                SheetLabel("衛哨（可複選）")
-                val mine = data.guardSlotsOf(person.id).map { it.id }.toSet()
+                SheetLabel("${d.name}（可複選）")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    data.guardSlots.forEach { g ->
+                    rows.forEachIndexed { i, e ->
                         OptionPill(
-                            label = g.name,
-                            selected = g.id in mine,
+                            label = e.label,
+                            selected = person.id in e.people,
                             color = MaterialTheme.colorScheme.secondary,
                             onColor = MaterialTheme.colorScheme.onSecondary,
-                        ) { onToggleGuard(g.id) }
+                        ) { onToggleDuty(d.id, i) }
                     }
                 }
             }
@@ -306,7 +312,7 @@ fun PersonSheet(
 }
 
 @Composable
-private fun SheetLabel(text: String) = Text(
+fun SheetLabel(text: String) = Text(
     text,
     style = MaterialTheme.typography.labelLarge,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -343,7 +349,7 @@ fun ColorRow(selected: String?, onPick: (String?) -> Unit) {
 }
 
 @Composable
-private fun OptionPill(label: String, selected: Boolean, color: Color, onColor: Color, onClick: () -> Unit) {
+fun OptionPill(label: String, selected: Boolean, color: Color, onColor: Color, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
@@ -365,10 +371,14 @@ private fun OptionPill(label: String, selected: Boolean, color: Color, onColor: 
 fun PreviewSheet(
     text: String,
     unassigned: Int,
+    separator: String,
+    showSeparator: Boolean,
+    onSeparator: (String) -> Unit,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
 ) {
+    var custom by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -391,7 +401,37 @@ fun PreviewSheet(
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.WarningAmber, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("還有 $unassigned 員沒有任務", style = MaterialTheme.typography.bodyMedium)
+                        Text("還有 $unassigned 人沒有任務", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            if (showSeparator) {
+                Text(
+                    "編組和勤務之間的分隔線",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 12.dp),
+                ) {
+                    items(SEPARATORS) { sep ->
+                        OptionPill(
+                            label = sep.ifEmpty { "只空一行" }.take(8),
+                            selected = sep == separator,
+                            color = LocalExtra.current.ink,
+                            onColor = LocalExtra.current.onInk,
+                        ) { onSeparator(sep) }
+                    }
+                    item {
+                        val isCustom = separator !in SEPARATORS
+                        OptionPill(
+                            label = if (isCustom) "自訂：${separator.take(6)}" else "自訂…",
+                            selected = isCustom,
+                            color = LocalExtra.current.ink,
+                            onColor = LocalExtra.current.onInk,
+                        ) { custom = true }
                     }
                 }
             }
@@ -427,5 +467,32 @@ fun PreviewSheet(
                 }
             }
         }
+    }
+
+    if (custom) {
+        var value by remember { mutableStateOf(if (separator in SEPARATORS) "" else separator) }
+        AlertDialog(
+            onDismissRequest = { custom = false },
+            title = { Text("自訂分隔線") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it.replace("\n", "") },
+                        singleLine = true,
+                        placeholder = { Text("例如 ～～～～～～ 或 ▲▲▲▲") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "留空代表只空一行。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = { Button(onClick = { onSeparator(value); custom = false }) { Text("使用") } },
+            dismissButton = { TextButton(onClick = { custom = false }) { Text("取消") } },
+        )
     }
 }
