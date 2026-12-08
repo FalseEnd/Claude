@@ -221,6 +221,36 @@ fun SettingsScreen(
                     }
                 }
             }
+            if (editingDuty != null) {
+                item(key = "as-absence") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { onUpdate { it.setDutyAsAbsence(editingDuty.id, !editingDuty.countsAsAbsence) } }
+                                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("算在事故", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "排到的人算事故、不用分配編組，複製時列在事故裡（例如「${editingDuty.name}（2）：…」）；" +
+                                        "關掉則接在編組後面另外列出",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = editingDuty.countsAsAbsence,
+                                onCheckedChange = { v -> onUpdate { it.setDutyAsAbsence(editingDuty.id, v) } },
+                            )
+                        }
+                    }
+                }
+            }
             if (list.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {

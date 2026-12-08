@@ -105,8 +105,24 @@ data class AppData(
     /** 目前畫面（全天／上午／下午）的分配。 */
     val assign: Map<String, String> get() = assignOf(pm)
 
-    val present: List<Item> get() = people.filter { it.id !in absences }
-    val absentCount: Int get() = people.count { it.id in absences }
+    /** 沒有請假、公差等事故的人（還沒扣掉算事故的勤務）。勤務選人用這個。 */
+    val inCamp: List<Item> get() = people.filter { it.id !in absences }
+    /** 今天排在「算事故」勤務（餐勤）的人 id；已經有其他事故的不重複算。 */
+    val dutyAbsentIds: Set<String> get() =
+        duties.filter { it.countsAsAbsence }
+            .flatMap { d -> d.rows(dateEpochDay).flatMap { it.people } }
+            .filter { id -> id !in absences && people.any { it.id == id } }
+            .toSet()
+    /** 算事故的勤務今天有誰（照名單順序），例如 [(餐勤, [甲, 乙])]。 */
+    val dutyAbsences: List<Pair<DutyList, List<Item>>> get() =
+        duties.filter { it.countsAsAbsence }.map { d ->
+            val ids = d.rows(dateEpochDay).flatMap { it.people }.toSet()
+            d to inCamp.filter { it.id in ids }
+        }.filter { it.second.isNotEmpty() }
+
+    /** 實際可以分配編組的人：扣掉事故和算事故的勤務。 */
+    val present: List<Item> get() = dutyAbsentIds.let { busy -> inCamp.filter { it.id !in busy } }
+    val absentCount: Int get() = people.count { it.id in absences } + dutyAbsentIds.size
     val expected: Int get() = people.size
     val actual: Int get() = expected - absentCount
 
@@ -326,6 +342,8 @@ data class AppData(
         copy(duties = duties.map { d -> if (dutyId == null || d.id == dutyId) d.copy(days = d.days - dateEpochDay) else d })
 
     /** 貼上的整週名單：有出現的日期整天換成新的內容。 */
+    fun setDutyAsAbsence(dutyId: String, on: Boolean): AppData = updateDuty(dutyId) { it.copy(asAbsence = on) }
+
     fun importDuty(dutyId: String, parsed: Map<Long, List<DutyEntry>>): AppData = updateDuty(dutyId) { it.copy(days = it.days + parsed) }
 
     // ---------- 清單管理 ----------
@@ -387,12 +405,14 @@ data class AppData(
         appendLine()
         append("實到：$actual　應到：$expected　事故：$absentCount")
 
-        val absentGroups = absenceTypes.map { it to absentOf(it.id) }.filter { it.second.isNotEmpty() }
+        // 事故：請假、公差等，加上算事故的勤務（餐勤）
+        val absentGroups = absenceTypes.map { it.name to absentOf(it.id) }.filter { it.second.isNotEmpty() } +
+            dutyAbsences.map { (d, ps) -> d.name to ps }
         if (absentGroups.isNotEmpty()) {
             appendLine()
             for ((t, ps) in absentGroups) {
                 appendLine()
-                append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
+                append("$t（${ps.size}）：${ps.joinToString("、") { it.name }}")
             }
         }
 
@@ -417,8 +437,8 @@ data class AppData(
             }
         }
 
-        // 衛哨、餐勤等：每一種前面加分隔線
-        for (d in duties) {
+        // 衛哨等：每一種前面加分隔線（算事故的勤務已經列在事故裡）
+        for (d in duties.filterNot { it.countsAsAbsence }) {
             val rows = dutyRows(d.id).filterNot { it.isEmpty }
             if (rows.isEmpty()) continue
             appendLine()

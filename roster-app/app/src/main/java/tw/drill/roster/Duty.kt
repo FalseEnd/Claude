@@ -29,8 +29,12 @@ data class DutyList(
     val name: String,
     val slots: List<Item> = emptyList(),
     val days: Map<Long, List<DutyEntry>> = emptyMap(),
+    /** 排到的人算事故（例如餐勤）。null＝照預設：只有餐勤算。 */
+    val asAbsence: Boolean? = null,
 ) {
     fun rows(day: Long): List<DutyEntry> = days[day] ?: slots.map { DutyEntry(it.name) }
+    /** 算事故：排到的人不在實到裡、不用分配編組，複製時列在事故。 */
+    val countsAsAbsence: Boolean get() = asAbsence ?: (id == MEAL_ID)
 }
 
 const val GUARD_ID = "duty-guard"

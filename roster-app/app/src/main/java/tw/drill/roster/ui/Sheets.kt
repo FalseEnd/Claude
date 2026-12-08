@@ -220,8 +220,14 @@ fun PersonSheet(
 ) {
     val absentType = data.absences[person.id]
     val task = data.assign[person.id]?.takeIf { absentType == null }
+    // 今天排在算事故的勤務（餐勤）
+    val dutyAbsent = if (absentType == null && person.id in data.dutyAbsentIds) {
+        data.dutiesOf(person.id).filter { it.first.countsAsAbsence }
+            .joinToString("、") { (d, _, e) -> "${d.name} ${e.label}" }
+    } else null
     val status = when {
         absentType != null -> "事故：${data.nameOf(absentType)}"
+        dutyAbsent != null -> "事故：$dutyAbsent"
         task != null -> "${half.ifEmpty { "目前" }}：${data.nameOf(task)}"
         else -> "還沒有任務"
     }
@@ -250,7 +256,15 @@ fun PersonSheet(
                 }
             }
 
-            if (data.tasks.isNotEmpty()) {
+            if (dutyAbsent != null && data.tasks.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    "今天排了$dutyAbsent，算事故，不用分配編組。要改的話在下面取消勤務。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (data.tasks.isNotEmpty() && dutyAbsent == null) {
                 Spacer(Modifier.height(24.dp))
                 SheetLabel(if (half.isEmpty()) "指派到" else "${half}指派到")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

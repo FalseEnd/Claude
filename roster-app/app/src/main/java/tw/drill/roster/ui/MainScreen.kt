@@ -207,9 +207,24 @@ fun MainScreen(
                 SectionHeader(Icons.Outlined.EventBusy, "事故", "${data.absentCount} 人", MaterialTheme.colorScheme.tertiary)
             }
             val activeTypes = data.absenceTypes.filter { data.absentOf(it.id).isNotEmpty() }
-            if (activeTypes.isNotEmpty()) {
+            val dutyAbsences = data.dutyAbsences
+            if (activeTypes.isNotEmpty() || dutyAbsences.isNotEmpty()) {
                 item(key = "absence-card") {
                     GroupedCard(Modifier.animateItem()) {
+                        // 餐勤等算事故的勤務：人在下方勤務表排，這裡只顯示
+                        dutyAbsences.forEachIndexed { i, (d, ps) ->
+                            if (i > 0) RowDivider()
+                            GroupRow(
+                                title = d.name,
+                                members = ps,
+                                fallback = MaterialTheme.colorScheme.secondaryContainer,
+                                countColor = MaterialTheme.colorScheme.tertiary,
+                                emptyHint = "",
+                                onAdd = { toast("${d.name}的人在下方「${d.name}」表修改") },
+                                onMember = { personSheet = it.id },
+                            )
+                        }
+                        if (dutyAbsences.isNotEmpty() && activeTypes.isNotEmpty()) RowDivider()
                         activeTypes.forEachIndexed { i, t ->
                             if (i > 0) RowDivider()
                             GroupRow(
@@ -229,7 +244,8 @@ fun MainScreen(
             if (idleTypes.isNotEmpty()) {
                 item(key = "idle-types") {
                     FlowRow(
-                        Modifier.padding(horizontal = Gutter).padding(top = if (activeTypes.isEmpty()) 0.dp else 10.dp).animateItem(),
+                        Modifier.padding(horizontal = Gutter)
+                            .padding(top = if (activeTypes.isEmpty() && dutyAbsences.isEmpty()) 0.dp else 10.dp).animateItem(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -325,7 +341,8 @@ fun MainScreen(
                             else -> Icons.Outlined.TaskAlt
                         },
                         title = d.name,
-                        meta = if (rows.isEmpty()) "" else "${rows.count { !it.isEmpty }} / ${rows.size}",
+                        meta = (if (rows.isEmpty()) "" else "${rows.count { !it.isEmpty }} / ${rows.size}") +
+                            if (d.countsAsAbsence) "．算事故" else "",
                         tint = MaterialTheme.colorScheme.secondary,
                         action = "貼上整週" to { pasting = d.id },
                     )
@@ -415,7 +432,7 @@ fun MainScreen(
             text = data.toText(),
             unassigned = data.missing.sumOf { it.second.size },
             separator = data.separator,
-            showSeparator = data.duties.any { d -> data.dutyRows(d.id).any { !it.isEmpty } },
+            showSeparator = data.duties.any { d -> !d.countsAsAbsence && data.dutyRows(d.id).any { !it.isEmpty } },
             onSeparator = { sep -> onUpdate { it.setSeparator(sep) } },
             onDismiss = { showPreview = false },
             onCopy = { showPreview = false; guarded(doCopy) },

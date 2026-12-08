@@ -219,7 +219,7 @@ fun DutyRowSheet(
                         }
                     }
                 }
-                if (data.present.size > 15) {
+                if (data.inCamp.size > 15) {
                     item(key = "search") {
                         OutlinedTextField(
                             value = query,
@@ -235,7 +235,7 @@ fun DutyRowSheet(
                         )
                     }
                 }
-                val shown = data.present.filter { query.isBlank() || query.trim() in it.name }
+                val shown = data.inCamp.filter { query.isBlank() || query.trim() in it.name }
                 item(key = "people-h") { SectionLabel("在營人員（${shown.size}）") }
                 item(key = "people") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

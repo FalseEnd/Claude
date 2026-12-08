@@ -271,6 +271,8 @@ class LogicTest {
             【下午】
             第二波（6）：甲、乙、丙、丁、戊、己
         """.trimIndent()
+        // 餐勤關掉「算事故」時，跟衛哨一樣接在編組後面
+        d = d.setDutyAsAbsence(MEAL_ID, false)
         assertEquals("$body\n—————————\n【衛哨】\n06-08：甲\n—————————\n【餐勤】\n午餐：乙、丙", d.toText())
         assertEquals("$body\n＝＝＝\n【衛哨】\n06-08：甲\n＝＝＝\n【餐勤】\n午餐：乙、丙", d.setSeparator(" ＝＝＝ ").toText())
         // 空白分隔線：只空一行
@@ -419,5 +421,63 @@ class LogicTest {
         d = d.copy(dateEpochDay = today - 5).setDutyRow(GUARD_ID, 0, "06-08", setOf("p1"), emptyList())
         d = d.copy(dateEpochDay = today + 3).setDutyRow(GUARD_ID, 0, "06-08", setOf("p1"), emptyList())
         assertEquals(setOf(today - 5, today + 3), d.opened(today).duty(GUARD_ID)!!.days.keys)
+    }
+
+    @Test fun mealDutyCountsAsAbsence() {
+        var d = shoot()
+        d = d.markAbsent(d.id("甲"), d.id("休假"))
+        d = d.setDutyRow(MEAL_ID, 0, "早餐", setOf(d.id("乙")), emptyList())
+        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(d.id("丙"), d.id("乙")), listOf("名單外"))
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("丁")), emptyList())
+        // 事故＝休假 1 + 餐勤 2（乙排兩餐只算一次；名單外的不算）
+        assertEquals(3, d.absentCount)
+        assertEquals(3, d.actual)
+        assertEquals(listOf("丁", "戊", "己"), d.present.map { it.name })
+        assertEquals(listOf("乙", "丙", "丁", "戊", "己"), d.inCamp.map { it.name })
+        // 餐勤的人不用分配，也選不進編組
+        assertEquals(listOf("丁", "戊", "己"), d.unassigned.map { it.name })
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("乙"), d.id("丁"), d.id("戊"), d.id("己")))
+        assertEquals(listOf("丁", "戊", "己"), d.membersOf(d.id("第一波")).map { it.name })
+        assertEquals(
+            """
+            12/08（二） 射擊編組
+            實到：3　應到：6　事故：3
+
+            休假（1）：甲
+            餐勤（2）：乙、丙
+
+            【上午】
+            第一波（3）：丁、戊、己
+            —————————
+            【衛哨】
+            06-08：丁
+            """.trimIndent(),
+            d.toText().substringBefore("\n\n【下午】") + "\n" + d.toText().substringAfter("—————————\n").let { "—————————\n$it" },
+        )
+        assertFalse(d.toText().contains("【餐勤】"))
+        // 餐勤的人改成休假：只算一次事故
+        d = d.markAbsent(d.id("乙"), d.id("休假"))
+        assertEquals(3, d.absentCount)
+        assertTrue(d.toText().contains("休假（2）：甲、乙\n餐勤（1）：丙"))
+        // 從餐勤拿掉就回到可以分配
+        d = d.setDutyRow(MEAL_ID, 1, "午餐", emptySet(), emptyList())
+        assertEquals(2, d.absentCount)
+        assertTrue(d.present.any { it.name == "丙" })
+        // 其他勤務也可以設成算事故
+        d = d.setDutyAsAbsence(GUARD_ID, true)
+        assertTrue(d.toText().contains("衛哨（1）：丁"))
+        assertFalse(d.toText().contains("【衛哨】"))
+    }
+
+    @Test fun oldSavedMealDefaultsToAbsence() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+        val stored = json.encodeToString(AppData.serializer(), base())
+            .replace("\"asAbsence\":null,", "").replace(",\"asAbsence\":null", "")
+        val d = json.decodeFromString<AppData>(stored)
+        assertTrue(d.duty(MEAL_ID)!!.countsAsAbsence)
+        assertFalse(d.duty(GUARD_ID)!!.countsAsAbsence)
+        // 關掉後存回去仍然是關的
+        val off = json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), d.setDutyAsAbsence(MEAL_ID, false)))
+        assertFalse(off.duty(MEAL_ID)!!.countsAsAbsence)
     }
 }
