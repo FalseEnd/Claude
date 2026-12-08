@@ -64,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import tw.drill.roster.AppData
+import tw.drill.roster.CURRENT_RELEASE
+import tw.drill.roster.RELEASES
 import tw.drill.roster.Item
 import tw.drill.roster.ListRef
 import tw.drill.roster.parseNames
@@ -110,6 +112,7 @@ fun SettingsScreen(
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Item?>(null) }
     var coloring by remember { mutableStateOf<String?>(null) }
+    var about by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -153,6 +156,15 @@ fun SettingsScreen(
                     navigationIcon = {
                         IconButton(onClick = { if (subRef != null) editing = null else onBack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        }
+                    },
+                    actions = {
+                        if (subRef == null) {
+                            TextButton(onClick = { about = true }) {
+                                Icon(Icons.Outlined.Info, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("v${CURRENT_RELEASE.version}")
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -400,6 +412,10 @@ fun SettingsScreen(
                 say("已加入 $n ${ref.unit}" + if (dup > 0) "，$dup 個重複略過" else "")
             },
         )
+    }
+
+    if (about) {
+        ReleaseNotesDialog(title = "版本資訊", releases = RELEASES, onDismiss = { about = false }, button = "關閉")
     }
 
     coloring?.let { id ->

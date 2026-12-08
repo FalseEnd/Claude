@@ -82,6 +82,8 @@ data class AppData(
     val absences: Map<String, String> = emptyMap(),
     /** 目前在排下午（只在分上下午的編組有作用） */
     val pm: Boolean = false,
+    /** 上次看過更新內容的版本；跟目前版本不同時，打開會顯示這次更新了什麼 */
+    val seenVersion: String? = null,
 
     // ---- 舊版（固定三種編組）留下的欄位，只在讀取舊資料時用，見 migrated() ----
     val mode: String? = null,
@@ -257,6 +259,12 @@ data class AppData(
     )
 
     fun select(rosterId: String): AppData = copy(currentId = rosterId)
+
+    /** 還沒看過的更新內容（新安裝不顯示）。 */
+    val unseenReleases: List<Release> get() =
+        if (seenVersion == CURRENT_RELEASE.version) emptyList() else releasesSince(seenVersion)
+
+    fun markSeen(): AppData = copy(seenVersion = CURRENT_RELEASE.version)
 
     fun setPm(pm: Boolean): AppData = copy(pm = pm)
 

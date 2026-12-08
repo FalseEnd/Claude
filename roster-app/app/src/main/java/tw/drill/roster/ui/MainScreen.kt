@@ -516,6 +516,16 @@ fun MainScreen(
         )
     }
 
+    // 更新後第一次打開：顯示這次更新了什麼
+    val unseen = data.unseenReleases
+    if (unseen.isNotEmpty()) {
+        ReleaseNotesDialog(
+            title = "已更新到 v${unseen.first().version}",
+            releases = unseen,
+            onDismiss = { onUpdate { it.markSeen() } },
+        )
+    }
+
     if (showDate) {
         val state = rememberDatePickerState(initialSelectedDateMillis = data.dateEpochDay * 86_400_000L)
         DatePickerDialog(

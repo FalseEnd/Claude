@@ -18,7 +18,8 @@ class RosterStore(context: Context) {
     fun load(today: Long): AppData = prefs.getString("data", null)
         ?.let { runCatching { json.decodeFromString<AppData>(it) }.getOrNull() }
         ?.opened(today)
-        ?: AppData(dateEpochDay = today)
+        // 新安裝：不用顯示更新內容
+        ?: AppData(dateEpochDay = today).markSeen()
 
     fun save(d: AppData) = prefs.edit().putString("data", json.encodeToString(AppData.serializer(), d)).apply()
 }

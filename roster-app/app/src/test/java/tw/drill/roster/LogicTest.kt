@@ -552,4 +552,37 @@ class LogicTest {
             }
         }
     }
+
+    /** 發版時 build.gradle.kts 和 Changelog.kt 要一起改。 */
+    @Test fun versionMatchesChangelog() {
+        val gradle = listOf(java.io.File("build.gradle.kts"), java.io.File("app/build.gradle.kts"))
+            .first { it.exists() && it.readText().contains("applicationId") }.readText()
+        val name = Regex("""versionName = "([^"]+)"""").find(gradle)!!.groupValues[1]
+        val code = Regex("""versionCode = (\d+)""").find(gradle)!!.groupValues[1].toInt()
+        assertEquals(CURRENT_RELEASE.version, name)
+        assertEquals(RELEASES.size, code)
+        // 版本號不重複、由新到舊排列、格式是 x.y.z
+        assertEquals(RELEASES.size, RELEASES.map { it.version }.toSet().size)
+        val nums = RELEASES.map { r -> r.version.split(".").map { it.toInt() }.also { assertEquals(3, it.size) } }
+        nums.zipWithNext().forEach { (a, b) ->
+            assertTrue("${a} 應該比 ${b} 新", a[0] > b[0] || (a[0] == b[0] && (a[1] > b[1] || (a[1] == b[1] && a[2] > b[2]))))
+        }
+        assertTrue(RELEASES.all { it.notes.isNotEmpty() })
+    }
+
+    @Test fun releaseNotesShowOnceAfterUpdate() {
+        // 上一版的資料沒有 seenVersion：顯示這次的更新內容
+        val old = base()
+        assertEquals(listOf(CURRENT_RELEASE), old.unseenReleases)
+        // 看過就不再顯示，存檔讀回來也一樣
+        val seen = old.markSeen()
+        assertTrue(seen.unseenReleases.isEmpty())
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+        assertTrue(json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), seen)).unseenReleases.isEmpty())
+        // 跳過好幾版更新：列出中間所有版本
+        val from = RELEASES[3].version
+        assertEquals(RELEASES.take(3), old.copy(seenVersion = from).unseenReleases)
+        // 不認得的版本號：只顯示目前版本
+        assertEquals(listOf(CURRENT_RELEASE), old.copy(seenVersion = "9.9.9").unseenReleases)
+    }
 }

@@ -69,6 +69,22 @@
 
 把 [`DrillRoster.apk`](DrillRoster.apk) 傳到手機安裝（第一次要允許「安裝不明來源的應用程式」）。支援 Android 8.0 以上。
 
+## 版本管理
+
+目前版本 **v2.4.0**，每一版改了什麼見 [`CHANGELOG.md`](CHANGELOG.md)。App 裡：設定頁右上角的版本號點下去可以看全部紀錄；更新後第一次打開會自動顯示這次的更新內容。
+
+版本號 `主.次.修`：
+- **修**：修 bug（例如 2.3.0 → 2.3.1 修正閃退）
+- **次**：新功能或改輸出格式（例如 2.2.0 → 2.3.0）
+- **主**：大改版（例如 2.0.0 換新介面）
+
+發新版的步驟：
+1. 在 `app/src/main/java/tw/drill/roster/Changelog.kt` 最前面加一筆版本與更新內容
+2. `app/build.gradle.kts` 的 `versionName` 改成同一個版本、`versionCode` 改成版本筆數（測試 `versionMatchesChangelog` 會檢查）
+3. 重新產生 `CHANGELOG.md`、建置 APK、提交
+
+覆蓋安裝要用同一把簽章，目前用建置環境的 debug 金鑰；換電腦或換環境建置時，要沿用同一個 `debug.keystore`，否則手機會拒絕覆蓋安裝（只能先移除舊版，資料會不見）。
+
 ## 建置
 
 需要 JDK 17 以上與 Android SDK（裝 Android Studio 最簡單）：

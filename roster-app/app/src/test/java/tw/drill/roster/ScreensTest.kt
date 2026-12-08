@@ -33,7 +33,7 @@ class ScreensTest {
     @get:Rule val compose = createComposeRule()
 
     private fun demo(): AppData {
-        var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()).select("r-shoot")
+        var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()).select("r-shoot").markSeen()
         fun id(n: String) = (d.people + d.absenceTypes + d.tasks).first { it.name == n }.id
         d = d.setAbsenceMembers(id("休假"), setOf(id("陳志明"), id("林建宏")))
         d = d.setAbsenceMembers(id("公差"), setOf(id("黃俊傑")))
@@ -60,7 +60,7 @@ class ScreensTest {
         else compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 
-    @Test fun empty() = main("01_empty", AppData(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()))
+    @Test fun empty() = main("01_empty", AppData(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()).markSeen())
     @Test fun inProgress() = main("02_main", demo())
     @Test fun dark() = main("03_main_dark", demo(), dark = true)
     @Test fun done() = main("04_done", demo().let { it.autoDistribute(it.tasks.map { t -> t.id }) })

@@ -14,8 +14,9 @@ android {
         applicationId = "tw.drill.roster"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // 發新版時跟 Changelog.kt 一起改：versionName＝最新版本，versionCode＝版本筆數
+        versionCode = 11
+        versionName = "2.4.0"
     }
 
     buildTypes {
