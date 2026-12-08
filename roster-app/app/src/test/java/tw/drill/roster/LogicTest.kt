@@ -532,4 +532,24 @@ class LogicTest {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
         assertEquals(old, json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), old)))
     }
+
+    /**
+     * 按設定閃退的回歸測試：用全新的 ClassLoader，模擬 App 第一次碰到 ListRef 就是 ListRef.People。
+     * （同一個 JVM 裡別的測試可能已經初始化過 ListRef，所以要另外載入。）
+     */
+    @Test fun listRefWorksWhenPeopleIsTouchedFirst() {
+        val urls = System.getProperty("java.class.path").split(java.io.File.pathSeparator)
+            .map { java.io.File(it).toURI().toURL() }.toTypedArray()
+        for (first in listOf("People", "Absence", "Rosters", "Duties")) {
+            java.net.URLClassLoader(urls, null).use { loader ->
+                val obj = loader.loadClass("tw.drill.roster.ListRef\$$first").getField("INSTANCE").get(null)
+                val companion = loader.loadClass("tw.drill.roster.ListRef").getField("Companion").get(null)
+                val tabs = companion.javaClass.getMethod("getTabs").invoke(companion) as List<*>
+                assertTrue("先碰 $first：$tabs", tabs.none { it == null })
+                val key = obj.javaClass.getMethod("getKey").invoke(obj) as String
+                val parsed = companion.javaClass.getMethod("parse", String::class.java).invoke(companion, key)
+                assertEquals(obj, parsed)
+            }
+        }
+    }
 }

@@ -36,7 +36,9 @@ sealed class ListRef(val key: String, val title: String, val unit: String) {
     data class Tasks(val rosterId: String) : ListRef("tasks:$rosterId", "項目", "項")
 
     companion object {
-        val tabs = listOf(People, Absence, Rosters, Duties)
+        // 每次取用時才建立：寫成一般的 val 會在 ListRef 初始化時就讀子類別，
+        // 第一次碰到的是 People 的話它還沒好，清單裡會是 null（按設定閃退）
+        val tabs: List<ListRef> get() = listOf(People, Absence, Rosters, Duties)
         fun parse(key: String): ListRef = tabs.firstOrNull { it.key == key } ?: when {
             key.startsWith("tasks:") -> Tasks(key.removePrefix("tasks:"))
             key.startsWith("slots:") -> Slots(key.removePrefix("slots:"))
