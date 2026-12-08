@@ -31,8 +31,20 @@ data class DutyList(
     val days: Map<Long, List<DutyEntry>> = emptyMap(),
     /** 排到的人算事故（例如餐勤）。null＝照預設：只有餐勤算。 */
     val asAbsence: Boolean? = null,
+    /** 分時段（衛哨分 06-08…）。null＝照預設：餐勤不分，其他分。 */
+    val timed: Boolean? = null,
 ) {
-    fun rows(day: Long): List<DutyEntry> = days[day] ?: slots.map { DutyEntry(it.name) }
+    /** 不分時段：每天只有一列（名稱就是勤務名稱），直接列人。 */
+    val isSingle: Boolean get() = !(timed ?: (id != MEAL_ID))
+
+    fun rows(day: Long): List<DutyEntry> {
+        if (isSingle) {
+            // 不分時段：當天所有列合成一列（舊資料的早午晚餐也合起來）
+            val all = days[day].orEmpty()
+            return listOf(DutyEntry(name, all.flatMap { it.people }.distinct(), all.flatMap { it.others }.distinct()))
+        }
+        return days[day] ?: slots.map { DutyEntry(it.name) }
+    }
     /** 算事故：排到的人不在實到裡、不用分配編組，複製時列在事故。 */
     val countsAsAbsence: Boolean get() = asAbsence ?: (id == MEAL_ID)
 }
@@ -45,7 +57,7 @@ fun defaultDuties(): List<DutyList> = listOf(
         GUARD_ID, "衛哨",
         items("06-08", "08-10", "10-12", "12-14", "14-16", "16-18", "18-20", "20-22", "22-24", "00-02", "02-04", "04-06"),
     ),
-    DutyList(MEAL_ID, "餐勤", items("早餐", "午餐", "晚餐")),
+    DutyList(MEAL_ID, "餐勤"),
 )
 
 /** 分隔線預設樣式；空字串代表只空一行。 */
@@ -118,7 +130,7 @@ private fun nearestDate(month: Int, day: Int, near: LocalDate): LocalDate? =
  * 人員優先比對名單，名單外的 2～4 字中文名字也會保留。
  * 一行可以有好幾個時段；只有時段沒有人時，下一行的人算在這個時段。
  */
-fun parseDuty(raw: String, people: List<Item>, slotNames: List<String>, near: LocalDate): ParsedDuty {
+fun parseDuty(raw: String, people: List<Item>, slotNames: List<String>, near: LocalDate, single: String? = null): ParsedDuty {
     val byLength = people.filter { it.name.isNotBlank() }.sortedByDescending { it.name.length }
     val labels = (slotNames + MEALS).filter { it.isNotBlank() }.distinct().sortedByDescending { it.length }
     val weekStart = near.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -172,6 +184,18 @@ fun parseDuty(raw: String, people: List<Item>, slotNames: List<String>, near: Lo
         WEEKDAY.find(line)?.let { line = line.replaceRange(it.range, " ") }
         line = line.trim()
         if (line.isEmpty()) continue
+
+        // 不分時段（例如餐勤）：這行找到的人都算當天的
+        if (single != null) {
+            val (ids, others) = names(line)
+            // 沒有名單裡的人、又有「備註」這類字的行，不當成名字（列在略過裡讓人看）
+            val noise = ids.isEmpty() && line.split(SPLIT).any { it.trim() in STOP }
+            when {
+                noise -> if (others.isNotEmpty()) skipped += rawLine.trim()
+                ids.isNotEmpty() || others.isNotEmpty() -> add(single, ids, others)
+            }
+            continue
+        }
 
         // 2. 找出這行所有時段的位置
         val marks = mutableListOf<Pair<IntRange, String>>()

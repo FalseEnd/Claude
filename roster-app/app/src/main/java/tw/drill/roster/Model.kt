@@ -332,7 +332,7 @@ data class AppData(
     }
 
     fun addDutyRow(dutyId: String, label: String, selected: Set<String> = emptySet(), others: List<String> = emptyList()): AppData =
-        if (label.isBlank()) this
+        if (label.isBlank() || duty(dutyId)?.isSingle == true) this
         else updateRows(dutyId) { it + DutyEntry(label.trim(), people.map { p -> p.id }.filter { id -> id in selected }, others) }
 
     fun removeDutyRow(dutyId: String, index: Int): AppData = updateRows(dutyId) { rows -> rows.filterIndexed { i, _ -> i != index } }
@@ -343,6 +343,9 @@ data class AppData(
 
     /** 貼上的整週名單：有出現的日期整天換成新的內容。 */
     fun setDutyAsAbsence(dutyId: String, on: Boolean): AppData = updateDuty(dutyId) { it.copy(asAbsence = on) }
+
+    /** 分不分時段。改成不分時，已經排的日期會把各時段的人合成一列。 */
+    fun setDutyTimed(dutyId: String, on: Boolean): AppData = updateDuty(dutyId) { it.copy(timed = on) }
 
     fun importDuty(dutyId: String, parsed: Map<Long, List<DutyEntry>>): AppData = updateDuty(dutyId) { it.copy(days = it.days + parsed) }
 
@@ -444,6 +447,11 @@ data class AppData(
             appendLine()
             if (separator.isBlank()) appendLine() else appendLine(separator)
             append("【${d.name}】")
+            if (d.isSingle) {
+                appendLine()
+                append(namesOf(rows.first()).joinToString("、"))
+                continue
+            }
             for (e in rows) {
                 appendLine()
                 append("${e.label}：${namesOf(e).joinToString("、")}")

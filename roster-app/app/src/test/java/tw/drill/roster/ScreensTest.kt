@@ -44,7 +44,7 @@ class ScreensTest {
             GUARD_ID,
             parseDuty("12/8\n06-08 洪偉倫\n08-10 邱品睿、曾冠廷\n10-12 張三豐", d.people, emptyList(), d.date).days,
         )
-        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(id("廖育誠")), emptyList())
+        d = d.setDutyRow(MEAL_ID, 0, "", setOf(id("廖育誠")), emptyList())
         return d
     }
 

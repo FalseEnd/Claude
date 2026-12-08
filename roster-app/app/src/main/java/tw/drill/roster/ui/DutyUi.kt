@@ -83,14 +83,17 @@ fun DutyCard(
                     .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    e.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (empty) cs.outline else cs.onSurface,
-                    modifier = Modifier.width(88.dp),
-                )
+                // 不分時段的勤務（餐勤）不用時段欄，直接列人
+                if (!duty.isSingle) {
+                    Text(
+                        e.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (empty) cs.outline else cs.onSurface,
+                        modifier = Modifier.width(88.dp),
+                    )
+                }
                 if (empty) {
-                    Text("—", style = MaterialTheme.typography.bodyMedium, color = cs.outline, modifier = Modifier.weight(1f))
+                    Text(if (duty.isSingle) "還沒有人，點這裡選" else "—", style = MaterialTheme.typography.bodyMedium, color = cs.outline, modifier = Modifier.weight(1f))
                 } else {
                     FlowRow(
                         Modifier.weight(1f),
@@ -102,10 +105,15 @@ fun DutyCard(
                     }
                 }
                 IconButton(onClick = { onRow(i) }) {
-                    Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "編輯${duty.name}${e.label}", tint = cs.onSurfaceVariant)
+                    Icon(
+                        Icons.AutoMirrored.Outlined.PlaylistAdd,
+                        "編輯${duty.name}" + if (duty.isSingle) "" else e.label,
+                        tint = cs.onSurfaceVariant,
+                    )
                 }
             }
         }
+        if (duty.isSingle) return@GroupedCard
         if (rows.isNotEmpty()) RowDivider()
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onAddRow) {
@@ -197,7 +205,7 @@ fun DutyRowSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "label") {
+                if (!duty.isSingle) item(key = "label") {
                     OutlinedTextField(
                         value = label,
                         onValueChange = { label = it.replace("\n", "") },
@@ -251,7 +259,7 @@ fun DutyRowSheet(
                 }
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (entry != null) {
+                if (entry != null && !duty.isSingle) {
                     OutlinedButton(
                         onClick = onDelete,
                         modifier = Modifier.height(52.dp),
@@ -298,8 +306,8 @@ fun PasteDutySheet(
 ) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("") }
-    val parsed = remember(text, data.people, duty.slots) {
-        parseDuty(text, data.people, duty.slots.map { it.name }, data.date)
+    val parsed = remember(text, data.people, duty.slots, duty.isSingle) {
+        parseDuty(text, data.people, duty.slots.map { it.name }, data.date, single = duty.name.takeIf { duty.isSingle })
     }
     val overwrite = parsed.days.keys.count { it in duty.days }
     val extra = LocalExtra.current
@@ -332,7 +340,7 @@ fun PasteDutySheet(
                         maxLines = 12,
                         placeholder = {
                             Text(
-                                if (duty.slots.any { it.name.contains("餐") }) "12/8（一）\n早餐：王小明\n午餐：李大華、陳志明"
+                                if (duty.isSingle) "12/8（一） 王小明、李大華\n12/9（二） 陳志明\n12/10（三）\n林建宏 黃俊傑"
                                 else "12/8（一）\n06-08 王小明\n08-10 李大華、陳志明\n12/9（二）\n06-08 林建宏",
                             )
                         },
@@ -377,7 +385,9 @@ fun PasteDutySheet(
                                 entries.forEachIndexed { i, e ->
                                     if (i > 0) RowDivider()
                                     Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                        Text(e.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
+                                        if (!duty.isSingle) {
+                                            Text(e.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
+                                        }
                                         Text(
                                             (data.peopleOf(e).map { it.name } + e.others.map { "$it?" }).joinToString("、"),
                                             style = MaterialTheme.typography.bodyMedium,

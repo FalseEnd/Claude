@@ -260,7 +260,7 @@ class LogicTest {
         d = d.setTaskMembers(d.id("第一波"), d.people.map { it.id }.toSet())
         d = d.setPm(true).setTaskMembers(d.id("第二波"), d.people.map { it.id }.toSet())
         d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
-        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(d.id("乙"), d.id("丙")), emptyList())
+        d = d.setDutyRow(MEAL_ID, 0, "", setOf(d.id("乙"), d.id("丙")), emptyList())
         val body = """
             12/08（二） 射擊編組
             實到：6　應到：6　事故：0
@@ -273,10 +273,10 @@ class LogicTest {
         """.trimIndent()
         // 餐勤關掉「算事故」時，跟衛哨一樣接在編組後面
         d = d.setDutyAsAbsence(MEAL_ID, false)
-        assertEquals("$body\n—————————\n【衛哨】\n06-08：甲\n—————————\n【餐勤】\n午餐：乙、丙", d.toText())
-        assertEquals("$body\n＝＝＝\n【衛哨】\n06-08：甲\n＝＝＝\n【餐勤】\n午餐：乙、丙", d.setSeparator(" ＝＝＝ ").toText())
+        assertEquals("$body\n—————————\n【衛哨】\n06-08：甲\n—————————\n【餐勤】\n乙、丙", d.toText())
+        assertEquals("$body\n＝＝＝\n【衛哨】\n06-08：甲\n＝＝＝\n【餐勤】\n乙、丙", d.setSeparator(" ＝＝＝ ").toText())
         // 空白分隔線：只空一行
-        assertEquals("$body\n\n【衛哨】\n06-08：甲\n\n【餐勤】\n午餐：乙、丙", d.setSeparator("").toText())
+        assertEquals("$body\n\n【衛哨】\n06-08：甲\n\n【餐勤】\n乙、丙", d.setSeparator("").toText())
     }
 
     @Test fun weekdayInTitle() {
@@ -426,10 +426,9 @@ class LogicTest {
     @Test fun mealDutyCountsAsAbsence() {
         var d = shoot()
         d = d.markAbsent(d.id("甲"), d.id("休假"))
-        d = d.setDutyRow(MEAL_ID, 0, "早餐", setOf(d.id("乙")), emptyList())
-        d = d.setDutyRow(MEAL_ID, 1, "午餐", setOf(d.id("丙"), d.id("乙")), listOf("名單外"))
+        d = d.setDutyRow(MEAL_ID, 0, "", setOf(d.id("丙"), d.id("乙")), listOf("名單外"))
         d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("丁")), emptyList())
-        // 事故＝休假 1 + 餐勤 2（乙排兩餐只算一次；名單外的不算）
+        // 事故＝休假 1 + 餐勤 2（名單外的不算）
         assertEquals(3, d.absentCount)
         assertEquals(3, d.actual)
         assertEquals(listOf("丁", "戊", "己"), d.present.map { it.name })
@@ -460,7 +459,7 @@ class LogicTest {
         assertEquals(3, d.absentCount)
         assertTrue(d.toText().contains("休假（2）：甲、乙\n餐勤（1）：丙"))
         // 從餐勤拿掉就回到可以分配
-        d = d.setDutyRow(MEAL_ID, 1, "午餐", emptySet(), emptyList())
+        d = d.setDutyRow(MEAL_ID, 0, "", emptySet(), emptyList())
         assertEquals(2, d.absentCount)
         assertTrue(d.present.any { it.name == "丙" })
         // 其他勤務也可以設成算事故
@@ -479,5 +478,58 @@ class LogicTest {
         // 關掉後存回去仍然是關的
         val off = json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), d.setDutyAsAbsence(MEAL_ID, false)))
         assertFalse(off.duty(MEAL_ID)!!.countsAsAbsence)
+    }
+
+    @Test fun mealHasNoTimeSlots() {
+        var d = base()
+        val meal = d.duty(MEAL_ID)!!
+        assertTrue(meal.isSingle)
+        assertFalse(d.duty(GUARD_ID)!!.isSingle)
+        // 每天只有一列，名稱就是「餐勤」
+        assertEquals(listOf(DutyEntry("餐勤")), d.dutyRows(MEAL_ID))
+        d = d.toggleDuty(MEAL_ID, 0, d.id("乙")).toggleDuty(MEAL_ID, 0, d.id("甲"))
+        assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(MEAL_ID).single()).map { it.name })
+        assertTrue(d.toText().contains("\n餐勤（2）：甲、乙"))
+        // 不分時段不能新增時段
+        assertEquals(d, d.addDutyRow(MEAL_ID, "早餐"))
+        // 刪掉這列＝清空
+        assertTrue(d.removeDutyRow(MEAL_ID, 0).dutyRows(MEAL_ID).single().isEmpty)
+        // 貼上整週：不分早午晚，當天找到的人都算
+        val parsed = parseDuty(
+            "12/8（二） 早餐：甲 午餐：乙、甲\n12/9（三）\n丙 丁\n晚餐 戊",
+            d.people, meal.slots.map { it.name }, d.date, single = meal.name,
+        )
+        d = d.importDuty(MEAL_ID, parsed.days)
+        assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(MEAL_ID).single()).map { it.name })
+        val next = d.copy(dateEpochDay = d.dateEpochDay + 1)
+        assertEquals(listOf("丙", "丁", "戊"), next.peopleOf(next.dutyRows(MEAL_ID).single()).map { it.name })
+        // 關掉算事故：另外列成一行名字
+        assertTrue(next.setDutyAsAbsence(MEAL_ID, false).toText().endsWith("【餐勤】\n丙、丁、戊"))
+    }
+
+    @Test fun oldMealSlotsAreMerged() {
+        // 上一版的餐勤分早午晚餐
+        val day = LocalDate.of(2026, 12, 8).toEpochDay()
+        val old = base().let { b ->
+            b.copy(duties = b.duties.map {
+                if (it.id != MEAL_ID) it
+                else it.copy(
+                    slots = items("早餐", "午餐", "晚餐"),
+                    days = mapOf(day to listOf(DutyEntry("早餐", listOf(b.id("乙"))), DutyEntry("午餐", listOf(b.id("甲"), b.id("乙")), listOf("名單外")))),
+                )
+            })
+        }
+        assertEquals(
+            listOf(DutyEntry("餐勤", listOf(old.id("乙"), old.id("甲")), listOf("名單外"))),
+            old.dutyRows(MEAL_ID),
+        )
+        assertEquals(2, old.absentCount)
+        // 想要分時段的話可以打開，原本的早午晚餐還在
+        val timed = old.setDutyTimed(MEAL_ID, true)
+        assertEquals(listOf("早餐", "午餐"), timed.dutyRows(MEAL_ID).map { it.label })
+        assertEquals(listOf("早餐", "午餐", "晚餐"), timed.copy(dateEpochDay = day + 1).dutyRows(MEAL_ID).map { it.label })
+        // 存檔讀回來一樣
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+        assertEquals(old, json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), old)))
     }
 }

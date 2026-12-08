@@ -341,7 +341,11 @@ fun MainScreen(
                             else -> Icons.Outlined.TaskAlt
                         },
                         title = d.name,
-                        meta = (if (rows.isEmpty()) "" else "${rows.count { !it.isEmpty }} / ${rows.size}") +
+                        meta = when {
+                            d.isSingle -> "${data.peopleOf(rows.first()).size + rows.first().others.size} 人"
+                            rows.isEmpty() -> ""
+                            else -> "${rows.count { !it.isEmpty }} / ${rows.size}"
+                        } +
                             if (d.countsAsAbsence) "．算事故" else "",
                         tint = MaterialTheme.colorScheme.secondary,
                         action = "貼上整週" to { pasting = d.id },

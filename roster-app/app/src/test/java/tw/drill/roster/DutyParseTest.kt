@@ -196,4 +196,23 @@ class DutyParseTest {
         // 備註、標題不是名字，直接略過
         assertTrue(r.skipped.isEmpty())
     }
+
+    @Test fun singleListIgnoresMealsAndTimes() {
+        val r = parseDuty(
+            """
+            本週餐勤
+            12/8（二）王小明、李大華
+            12/9（三）
+            早餐 陳志明 午餐 林建宏
+            1100-1300 黃俊傑
+            備註：準時
+            """.trimIndent(),
+            people, emptyList(), near, single = "餐勤",
+        )
+        assertEquals(
+            mapOf("12/08" to listOf("餐勤 王小明、李大華"), "12/09" to listOf("餐勤 陳志明、林建宏、黃俊傑")),
+            r.show(),
+        )
+        assertEquals(listOf("備註：準時"), r.skipped)
+    }
 }

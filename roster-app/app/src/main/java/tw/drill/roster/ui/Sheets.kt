@@ -223,7 +223,7 @@ fun PersonSheet(
     // 今天排在算事故的勤務（餐勤）
     val dutyAbsent = if (absentType == null && person.id in data.dutyAbsentIds) {
         data.dutiesOf(person.id).filter { it.first.countsAsAbsence }
-            .joinToString("、") { (d, _, e) -> "${d.name} ${e.label}" }
+            .joinToString("、") { (d, _, e) -> if (d.isSingle) d.name else "${d.name} ${e.label}" }
     } else null
     val status = when {
         absentType != null -> "事故：${data.nameOf(absentType)}"

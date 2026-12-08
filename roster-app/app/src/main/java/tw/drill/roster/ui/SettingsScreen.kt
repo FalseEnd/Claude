@@ -74,7 +74,10 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
     ListRef.Rosters -> "主畫面上方可以切換的編組。點「項目」設定每種編組要分派的工作、波次或梯次。"
     ListRef.Duties -> "衛哨、餐勤等每天要排的勤務。點「時段」設定空白表格預設有哪些時段；主畫面可以貼上整週名單。"
     is ListRef.Tasks -> "選「${data.roster(ref.rosterId)?.name}」時可以分派的項目，例如射擊波次、測驗梯次。"
-    is ListRef.Slots -> "還沒排的日期，${data.duty(ref.dutyId)?.name}會先列出這些時段。點一下可以改時間，上下箭頭調順序。"
+    is ListRef.Slots -> data.duty(ref.dutyId).let { d ->
+        if (d?.isSingle == true) "${d.name}每天直接列人，不用設定時段。"
+        else "還沒排的日期，${d?.name}會先列出這些時段。點一下可以改時間，上下箭頭調順序。"
+    }
 }
 
 private fun placeholder(ref: ListRef) = when (ref) {
@@ -116,7 +119,9 @@ fun SettingsScreen(
     val editingRoster = (subRef as? ListRef.Tasks)?.let { data.roster(it.rosterId) }
     val editingDuty = (subRef as? ListRef.Slots)?.let { data.duty(it.dutyId) }
     val ref: ListRef = subRef ?: ListRef.tabs[tab]
-    val list = data.list(ref)
+    // 不分時段的勤務（餐勤）沒有時段可以編輯
+    val noSlots = editingDuty?.isSingle == true
+    val list = if (noSlots) emptyList() else data.list(ref)
     val unitTitle = when (ref) {
         ListRef.Rosters -> "編組"
         ListRef.Duties -> "勤務"
@@ -124,7 +129,7 @@ fun SettingsScreen(
     }
     val pageTitle = when {
         editingRoster != null -> "${editingRoster.name}的項目"
-        editingDuty != null -> "${editingDuty.name}的預設時段"
+        editingDuty != null -> "${editingDuty.name}設定"
         else -> "名單設定"
     }
 
@@ -176,7 +181,7 @@ fun SettingsScreen(
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!noSlots) ExtendedFloatingActionButton(
                 onClick = { adding = true },
                 icon = { Icon(Icons.Default.Add, null) },
                 text = { Text("新增$unitTitle") },
@@ -222,6 +227,34 @@ fun SettingsScreen(
                 }
             }
             if (editingDuty != null) {
+                item(key = "timed") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { onUpdate { it.setDutyTimed(editingDuty.id, editingDuty.isSingle) } }
+                                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("分時段", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (editingDuty.isSingle) "目前不分時段：每天直接列人，例如「${editingDuty.name}：王小明、李大華」"
+                                    else "每天照下面的時段排，例如「06-08：王小明」",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = !editingDuty.isSingle,
+                                onCheckedChange = { v -> onUpdate { it.setDutyTimed(editingDuty.id, v) } },
+                            )
+                        }
+                    }
+                }
                 item(key = "as-absence") {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -251,7 +284,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            if (list.isEmpty()) {
+            if (list.isEmpty() && !noSlots) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("還沒有$unitTitle", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.outline)
@@ -311,7 +344,7 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             if (isRoster) "${data.roster(item.id)?.tasks?.size ?: 0} 個項目．編輯"
-                                            else "${data.duty(item.id)?.slots?.size ?: 0} 個時段．編輯",
+                                            else data.duty(item.id).let { d -> if (d?.isSingle == true) "不分時段．設定" else "${d?.slots?.size ?: 0} 個時段．編輯" },
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
