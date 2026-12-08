@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
@@ -71,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,8 +96,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import tw.drill.roster.AppData
 import tw.drill.roster.Item
-import tw.drill.roster.ListKind
-import tw.drill.roster.Mode
+import tw.drill.roster.ListRef
+import tw.drill.roster.Roster
 import tw.drill.roster.mmdd
 import tw.drill.roster.weekday
 
@@ -108,7 +113,7 @@ sealed interface PickTarget {
 fun MainScreen(
     data: AppData,
     onUpdate: ((AppData) -> AppData) -> Unit,
-    onOpenSettings: (ListKind?) -> Unit,
+    onOpenSettings: (ListRef?) -> Unit,
     initialPreview: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -172,10 +177,11 @@ fun MainScreen(
                 Hero(
                     data = data,
                     onPickDate = { showDate = true },
-                    onMode = { m -> onUpdate { it.copy(mode = m) } },
+                    onSelect = { id -> onUpdate { it.select(id) } },
+                    onAddRoster = { onOpenSettings(ListRef.Rosters) },
                     onSettings = { onOpenSettings(null) },
                     onClearAbsences = { act("已清除事故") { it.clearAbsences() } },
-                    onClearAssign = { act("已清除${data.mode.label}") { it.clearAssign() } },
+                    onClearAssign = { act("已清除${data.title}") { it.clearAssign() } },
                     onClearGuard = { act("已清除衛哨") { it.clearGuard() } },
                 )
             }
@@ -183,7 +189,7 @@ fun MainScreen(
             if (data.people.isEmpty()) {
                 item {
                     EmptyRoster(
-                        onSettings = { onOpenSettings(ListKind.PEOPLE) },
+                        onSettings = { onOpenSettings(ListRef.People) },
                         onSample = { onUpdate { AppData.sample().copy(dateEpochDay = it.dateEpochDay, mode = it.mode) } },
                     )
                 }
@@ -241,12 +247,25 @@ fun MainScreen(
             item { Column {
                 Spacer(Modifier.height(4.dp))
                 val done = data.present.size - data.unassigned.size
-                SectionTitle(
-                    icon = Icons.Default.Groups,
-                    title = data.mode.itemTitle,
-                    trailing = "已分配 $done / ${data.present.size}",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(data.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "已分配 $done / ${data.present.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    data.current?.let { r ->
+                        TextButton(onClick = { onOpenSettings(ListRef.Tasks(r.id)) }) {
+                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("編輯項目")
+                        }
+                    }
+                }
                 val progress by animateFloatAsState(
                     if (data.present.isEmpty()) 1f else done.toFloat() / data.present.size, label = "p",
                 )
@@ -271,13 +290,13 @@ fun MainScreen(
             if (data.tasks.isEmpty()) {
                 item {
                     Text(
-                        "還沒有${data.mode.itemTitle}，到右上角設定新增。",
+                        "${data.title}還沒有項目，點右上「編輯項目」新增。",
                         modifier = Modifier.padding(horizontal = 20.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            items(data.tasks, key = { "t-" + data.mode + it.id }) { t ->
+            items(data.tasks, key = { "t-" + data.currentId + it.id }) { t ->
                 GroupCard(
                     title = t.name,
                     members = data.membersOf(t.id),
@@ -307,7 +326,7 @@ fun MainScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { onOpenSettings(ListKind.GUARD) }) {
+                    TextButton(onClick = { onOpenSettings(ListRef.Guard) }) {
                         Icon(Icons.Default.Schedule, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("編輯時段")
@@ -318,7 +337,7 @@ fun MainScreen(
                 GuardCard(
                     data = data,
                     onSlot = { picker = PickTarget.Guard(it) },
-                    onAddSlot = { onOpenSettings(ListKind.GUARD) },
+                    onAddSlot = { onOpenSettings(ListRef.Guard) },
                     modifier = Modifier.animateItem(),
                 )
             }
@@ -468,7 +487,8 @@ fun MainScreen(
 private fun Hero(
     data: AppData,
     onPickDate: () -> Unit,
-    onMode: (Mode) -> Unit,
+    onSelect: (String) -> Unit,
+    onAddRoster: () -> Unit,
     onSettings: () -> Unit,
     onClearAbsences: () -> Unit,
     onClearAssign: () -> Unit,
@@ -510,7 +530,7 @@ private fun Hero(
                         onClick = { menu = false; onClearAbsences() },
                     )
                     DropdownMenuItem(
-                        text = { Text("清除本次${data.mode.label}") },
+                        text = { Text("清除本次${data.title}") },
                         leadingIcon = { Icon(Icons.Default.DeleteSweep, null) },
                         onClick = { menu = false; onClearAssign() },
                     )
@@ -525,7 +545,7 @@ private fun Hero(
         }
 
         Spacer(Modifier.height(14.dp))
-        ModeToggle(data.mode, onMode, Modifier.padding(end = 12.dp))
+        RosterChips(data.rosters, data.current?.id, onSelect, onAddRoster)
         Spacer(Modifier.height(18.dp))
 
         Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -538,28 +558,48 @@ private fun Hero(
     }
 }
 
+/** 編組種類：可以左右滑，最後一個「＋」新增。 */
 @Composable
-private fun ModeToggle(mode: Mode, onMode: (Mode) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(Color.Black.copy(alpha = 0.18f)).padding(4.dp),
+private fun RosterChips(rosters: List<Roster>, currentId: String?, onSelect: (String) -> Unit, onAdd: () -> Unit) {
+    val state = rememberLazyListState()
+    val index = rosters.indexOfFirst { it.id == currentId }
+    LaunchedEffect(index) { if (index >= 0) state.animateScrollToItem(index) }
+    LazyRow(
+        state = state,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(end = 12.dp),
     ) {
-        Mode.entries.forEach { m ->
-            val selected = m == mode
+        items(rosters, key = { it.id }) { r ->
+            val selected = r.id == currentId
             Box(
                 Modifier
-                    .weight(1f)
                     .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.Transparent)
-                    .clickable { onMode(m) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
+                    .background(if (selected) Color.White else Color.Black.copy(alpha = 0.18f))
+                    .clickable { onSelect(r.id) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(
-                    m.label,
-                    color = if (selected) LocalExtra.current.heroTop else Color.White.copy(alpha = 0.85f),
+                    r.name,
+                    color = if (selected) LocalExtra.current.heroTop else Color.White.copy(alpha = 0.9f),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     style = MaterialTheme.typography.titleSmall,
                 )
+            }
+        }
+        item(key = "add") {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                    .clickable(onClick = onAdd)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("編組", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                }
             }
         }
     }

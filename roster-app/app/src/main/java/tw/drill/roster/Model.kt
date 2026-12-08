@@ -5,65 +5,76 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.UUID
 
-@Serializable
-enum class Mode(val label: String, val itemTitle: String) {
-    DRILL("操課編組", "操課項目"),
-    SHOOT("射擊編組", "射擊波次"),
-    MAINT("週保養編組", "保養項目"),
-}
-
-/** 人員、事故類別、工作項目都用同一種結構：固定 id + 可改的名字。 */
+/** 人員、事故類別、工作項目、衛哨時段都用同一種結構：固定 id + 可改的名字。 */
 @Serializable
 data class Item(val id: String, val name: String)
 
-/** 設定頁的清單。 */
-enum class ListKind(val title: String, val unit: String) {
-    PEOPLE("人員", "人"),
-    ABSENCE("事故", "項"),
-    DRILL("操課項目", "項"),
-    SHOOT("射擊波次", "波"),
-    MAINT("保養項目", "項"),
-    GUARD("衛哨時間", "個時段"),
+/** 一種編組（操課編組、射擊編組…）：自己的項目清單與分配結果。 */
+@Serializable
+data class Roster(
+    val id: String,
+    val name: String,
+    val tasks: List<Item> = emptyList(),
+    /** 人員 id → 項目 id */
+    val assign: Map<String, String> = emptyMap(),
+)
+
+/** 設定頁可以編輯的清單。 */
+sealed class ListRef(val key: String, val title: String, val unit: String) {
+    data object People : ListRef("people", "人員", "人")
+    data object Absence : ListRef("absence", "事故", "項")
+    data object Rosters : ListRef("rosters", "編組", "種")
+    data object Guard : ListRef("guard", "衛哨時間", "個時段")
+    data class Tasks(val rosterId: String) : ListRef("tasks:$rosterId", "項目", "項")
+
+    companion object {
+        val tabs = listOf(People, Absence, Rosters, Guard)
+        fun parse(key: String): ListRef =
+            tabs.firstOrNull { it.key == key } ?: if (key.startsWith("tasks:")) Tasks(key.removePrefix("tasks:")) else People
+    }
 }
+
+fun defaultRosters(): List<Roster> = listOf(
+    Roster("r-drill", "操課編組", items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務")),
+    Roster("r-maint", "週保養編組", items("武器保養", "車輛保養", "通信裝備保養", "寢室內務", "環境整理", "庫房整理")),
+    Roster("r-shoot", "射擊編組", items("第一波", "第二波", "第三波", "第四波")),
+    Roster("r-exam", "測驗編組", items("第一梯次", "第二梯次", "第三梯次", "計分人員", "場地整理")),
+    Roster("r-insp", "連主檢編組", items("寢室內務", "武器裝備", "環境整理", "庫房整理", "文書資料")),
+)
+
+/** 編組名稱一律以「編組」結尾：輸入「夜間演習」會存成「夜間演習編組」。 */
+fun rosterName(raw: String): String = raw.trim().let { if (it.isEmpty() || it.endsWith("編組")) it else it + "編組" }
 
 @Serializable
 data class AppData(
     val people: List<Item> = emptyList(),
     val absenceTypes: List<Item> = items("休假", "輪休", "公差", "病假", "事假", "外訓", "住院"),
-    val drillTasks: List<Item> = items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務"),
-    val shootTasks: List<Item> = items("第一波", "第二波", "第三波", "第四波"),
-    val maintTasks: List<Item> = items("武器保養", "車輛保養", "通信裝備保養", "寢室內務", "環境整理", "庫房整理"),
+    val rosters: List<Roster> = defaultRosters(),
+    val currentId: String = "r-drill",
     val guardSlots: List<Item> = items(
         "0600-0800", "0800-1000", "1000-1200", "1200-1400", "1400-1600", "1600-1800",
         "1800-2000", "2000-2200", "2200-2400", "0000-0200", "0200-0400", "0400-0600",
     ),
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
-    val mode: Mode = Mode.DRILL,
     /** 人員 id → 事故類別 id */
     val absences: Map<String, String> = emptyMap(),
-    /** 人員 id → 工作項目 id（操課、射擊、保養各一份，切換不會互相覆蓋） */
-    val drillAssign: Map<String, String> = emptyMap(),
-    val shootAssign: Map<String, String> = emptyMap(),
-    val maintAssign: Map<String, String> = emptyMap(),
     /** 衛哨時段 id → 站哨人員 id（一個時段可以多人，一個人也可以站多班） */
     val guard: Map<String, List<String>> = emptyMap(),
+
+    // ---- 舊版（固定三種編組）留下的欄位，只在讀取舊資料時用，見 migrated() ----
+    val mode: String? = null,
+    val drillTasks: List<Item>? = null,
+    val shootTasks: List<Item>? = null,
+    val maintTasks: List<Item>? = null,
+    val drillAssign: Map<String, String>? = null,
+    val shootAssign: Map<String, String>? = null,
+    val maintAssign: Map<String, String>? = null,
 ) {
     val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay)
-    val tasks: List<Item> get() = when (mode) {
-        Mode.DRILL -> drillTasks
-        Mode.SHOOT -> shootTasks
-        Mode.MAINT -> maintTasks
-    }
-    val assign: Map<String, String> get() = when (mode) {
-        Mode.DRILL -> drillAssign
-        Mode.SHOOT -> shootAssign
-        Mode.MAINT -> maintAssign
-    }
-    val taskKind: ListKind get() = when (mode) {
-        Mode.DRILL -> ListKind.DRILL
-        Mode.SHOOT -> ListKind.SHOOT
-        Mode.MAINT -> ListKind.MAINT
-    }
+    val current: Roster? get() = rosters.firstOrNull { it.id == currentId } ?: rosters.firstOrNull()
+    val title: String get() = current?.name ?: "編組"
+    val tasks: List<Item> get() = current?.tasks.orEmpty()
+    val assign: Map<String, String> get() = current?.assign.orEmpty()
 
     val present: List<Item> get() = people.filter { it.id !in absences }
     val absentCount: Int get() = people.count { it.id in absences }
@@ -81,33 +92,58 @@ data class AppData(
     }
     fun guardSlotsOf(personId: String): List<Item> = guardSlots.filter { personId in guard[it.id].orEmpty() }
 
-    fun list(kind: ListKind): List<Item> = when (kind) {
-        ListKind.PEOPLE -> people
-        ListKind.ABSENCE -> absenceTypes
-        ListKind.DRILL -> drillTasks
-        ListKind.SHOOT -> shootTasks
-        ListKind.MAINT -> maintTasks
-        ListKind.GUARD -> guardSlots
+    fun roster(id: String): Roster? = rosters.firstOrNull { it.id == id }
+
+    fun list(ref: ListRef): List<Item> = when (ref) {
+        ListRef.People -> people
+        ListRef.Absence -> absenceTypes
+        ListRef.Rosters -> rosters.map { Item(it.id, it.name) }
+        ListRef.Guard -> guardSlots
+        is ListRef.Tasks -> roster(ref.rosterId)?.tasks.orEmpty()
     }
 
     fun nameOf(id: String): String =
-        (people + absenceTypes + drillTasks + shootTasks + maintTasks + guardSlots).firstOrNull { it.id == id }?.name ?: ""
+        (people + absenceTypes + rosters.flatMap { it.tasks } + guardSlots).firstOrNull { it.id == id }?.name ?: ""
+
+    /** 舊版資料（操課／射擊／週保養三種固定編組）轉成新的編組清單。 */
+    fun migrated(): AppData {
+        if (listOf(mode, drillTasks, shootTasks, maintTasks, drillAssign, shootAssign, maintAssign).all { it == null }) return this
+        fun Roster.from(t: List<Item>?, a: Map<String, String>?) = copy(tasks = t ?: tasks, assign = a ?: assign)
+        val next = rosters.map {
+            when (it.id) {
+                "r-drill" -> it.from(drillTasks, drillAssign)
+                "r-shoot" -> it.from(shootTasks, shootAssign)
+                "r-maint" -> it.from(maintTasks, maintAssign)
+                else -> it
+            }
+        }
+        val cur = when (mode) {
+            "SHOOT" -> "r-shoot"
+            "MAINT" -> "r-maint"
+            else -> "r-drill"
+        }
+        return copy(
+            rosters = next, currentId = cur, mode = null,
+            drillTasks = null, shootTasks = null, maintTasks = null,
+            drillAssign = null, shootAssign = null, maintAssign = null,
+        )
+    }
 
     // ---------- 編組操作 ----------
 
-    private fun withAssign(map: Map<String, String>) = when (mode) {
-        Mode.DRILL -> copy(drillAssign = map)
-        Mode.SHOOT -> copy(shootAssign = map)
-        Mode.MAINT -> copy(maintAssign = map)
-    }
+    private fun updateRoster(id: String, f: (Roster) -> Roster) =
+        copy(rosters = rosters.map { if (it.id == id) f(it) else it })
+
+    private fun withAssign(map: Map<String, String>) =
+        current?.let { c -> updateRoster(c.id) { it.copy(assign = map) } } ?: this
 
     /** 這些人不在營：從所有編組和衛哨中拿掉。 */
     private fun release(ids: Set<String>) = copy(
-        drillAssign = drillAssign - ids,
-        shootAssign = shootAssign - ids,
-        maintAssign = maintAssign - ids,
+        rosters = rosters.map { it.copy(assign = it.assign - ids) },
         guard = guard.mapValues { (_, l) -> l.filter { it !in ids } },
     )
+
+    fun select(rosterId: String): AppData = copy(currentId = rosterId)
 
     /** 事故名單改成 selected：被選的人移入此事故（從工作與衛哨中移除），沒被選的人回到在營。 */
     fun setAbsenceMembers(typeId: String, selected: Set<String>): AppData =
@@ -117,20 +153,7 @@ data class AppData(
         if (typeId == null) copy(absences = absences - personId)
         else release(setOf(personId)).copy(absences = absences + (personId to typeId))
 
-    /** 衛哨時段的人改成 selected（只收在營人員，照名單順序）。 */
-    fun setGuardMembers(slotId: String, selected: Set<String>): AppData {
-        val ids = present.map { it.id }.filter { it in selected }
-        return copy(guard = if (ids.isEmpty()) guard - slotId else guard + (slotId to ids))
-    }
-
-    fun toggleGuard(slotId: String, personId: String): AppData {
-        val cur = guard[slotId].orEmpty().toSet()
-        return setGuardMembers(slotId, if (personId in cur) cur - personId else cur + personId)
-    }
-
-    fun clearGuard(): AppData = copy(guard = emptyMap())
-
-    /** 工作名單改成 selected（只會套用在在營人員上）。 */
+    /** 項目名單改成 selected（只會套用在在營人員上）。 */
     fun setTaskMembers(taskId: String, selected: Set<String>): AppData {
         val presentIds = present.map { it.id }.toSet()
         val keep = assign.filterValues { it != taskId }
@@ -160,56 +183,71 @@ data class AppData(
     fun clearAssign(): AppData = withAssign(emptyMap())
     fun clearAbsences(): AppData = copy(absences = emptyMap())
 
+    /** 衛哨時段的人改成 selected（只收在營人員，照名單順序）。 */
+    fun setGuardMembers(slotId: String, selected: Set<String>): AppData {
+        val ids = present.map { it.id }.filter { it in selected }
+        return copy(guard = if (ids.isEmpty()) guard - slotId else guard + (slotId to ids))
+    }
+
+    fun toggleGuard(slotId: String, personId: String): AppData {
+        val cur = guard[slotId].orEmpty().toSet()
+        return setGuardMembers(slotId, if (personId in cur) cur - personId else cur + personId)
+    }
+
+    fun clearGuard(): AppData = copy(guard = emptyMap())
+
     // ---------- 清單管理 ----------
 
-    private fun withList(kind: ListKind, list: List<Item>) = when (kind) {
-        ListKind.PEOPLE -> copy(people = list)
-        ListKind.ABSENCE -> copy(absenceTypes = list)
-        ListKind.DRILL -> copy(drillTasks = list)
-        ListKind.SHOOT -> copy(shootTasks = list)
-        ListKind.MAINT -> copy(maintTasks = list)
-        ListKind.GUARD -> copy(guardSlots = list)
+    private fun withList(ref: ListRef, list: List<Item>): AppData = when (ref) {
+        ListRef.People -> copy(people = list)
+        ListRef.Absence -> copy(absenceTypes = list)
+        ListRef.Guard -> copy(guardSlots = list)
+        // 編組清單：保留原本的項目與分配，只更新名字、順序；新的編組從空白開始
+        ListRef.Rosters -> copy(rosters = list.map { item -> roster(item.id)?.copy(name = item.name) ?: Roster(item.id, item.name) })
+        is ListRef.Tasks -> updateRoster(ref.rosterId) { it.copy(tasks = list) }
     }
+
+    private fun normalize(ref: ListRef, name: String) = if (ref == ListRef.Rosters) rosterName(name) else name.trim()
 
     /** 一次加入多個名字，重複的略過。回傳 (新資料, 實際加入數)。 */
-    fun addNames(kind: ListKind, raw: String): Pair<AppData, Int> {
-        val existing = list(kind).map { it.name }.toMutableSet()
-        val added = parseNames(raw).filter { existing.add(it) }.map { Item(newId(), it) }
-        return withList(kind, list(kind) + added) to added.size
+    fun addNames(ref: ListRef, raw: String): Pair<AppData, Int> {
+        val existing = list(ref).map { it.name }.toMutableSet()
+        val added = parseNames(raw).map { normalize(ref, it) }.filter { existing.add(it) }.map { Item(newId(), it) }
+        return withList(ref, list(ref) + added) to added.size
     }
 
-    fun rename(kind: ListKind, id: String, name: String): AppData {
-        val n = name.trim()
+    fun rename(ref: ListRef, id: String, name: String): AppData {
+        val n = normalize(ref, name)
         if (n.isEmpty()) return this
-        return withList(kind, list(kind).map { if (it.id == id) it.copy(name = n) else it })
+        return withList(ref, list(ref).map { if (it.id == id) it.copy(name = n) else it })
     }
 
-    fun move(kind: ListKind, id: String, delta: Int): AppData {
-        val l = list(kind).toMutableList()
+    fun move(ref: ListRef, id: String, delta: Int): AppData {
+        val l = list(ref).toMutableList()
         val i = l.indexOfFirst { it.id == id }
         val j = i + delta
         if (i < 0 || j !in l.indices) return this
         l.add(j, l.removeAt(i))
-        return withList(kind, l)
+        return withList(ref, l)
     }
 
-    /** 刪除時一併清掉相關的事故與分配。 */
-    fun remove(kind: ListKind, id: String): AppData {
-        val d = withList(kind, list(kind).filter { it.id != id })
-        return when (kind) {
-            ListKind.PEOPLE -> d.release(setOf(id)).copy(absences = absences - id)
-            ListKind.ABSENCE -> d.copy(absences = absences.filterValues { it != id })
-            ListKind.DRILL -> d.copy(drillAssign = drillAssign.filterValues { it != id })
-            ListKind.SHOOT -> d.copy(shootAssign = shootAssign.filterValues { it != id })
-            ListKind.MAINT -> d.copy(maintAssign = maintAssign.filterValues { it != id })
-            ListKind.GUARD -> d.copy(guard = guard - id)
+    /** 刪除時一併清掉相關的事故與分配。編組至少要留一種。 */
+    fun remove(ref: ListRef, id: String): AppData {
+        if (ref == ListRef.Rosters && rosters.size <= 1) return this
+        val d = withList(ref, list(ref).filter { it.id != id })
+        return when (ref) {
+            ListRef.People -> d.release(setOf(id)).copy(absences = absences - id)
+            ListRef.Absence -> d.copy(absences = absences.filterValues { it != id })
+            ListRef.Guard -> d.copy(guard = guard - id)
+            ListRef.Rosters -> if (currentId == id) d.copy(currentId = d.rosters.first().id) else d
+            is ListRef.Tasks -> d.updateRoster(ref.rosterId) { r -> r.copy(assign = r.assign.filterValues { it != id }) }
         }
     }
 
     // ---------- 輸出文字 ----------
 
     fun toText(): String = buildString {
-        appendLine("${mmdd(date)} ${mode.label}")
+        appendLine("${mmdd(date)} $title")
         append("實到：${actual}員　應到：${expected}員　事故：${absentCount}員")
 
         val absentGroups = absenceTypes.map { it to absentOf(it.id) }.filter { it.second.isNotEmpty() }
@@ -252,12 +290,10 @@ data class AppData(
     }
 
     companion object {
-        fun sample(): AppData {
-            val d = AppData()
-            val names = "陳志明、林建宏、黃俊傑、張家豪、李承翰、王冠宇、吳宗翰、劉彥廷、蔡宇軒、楊柏翰、" +
-                "許哲瑋、鄭凱文、謝昀廷、郭子豪、洪偉倫、邱品睿、曾冠廷、廖育誠、賴俊宏、周柏宇"
-            return d.addNames(ListKind.PEOPLE, names).first
-        }
+        const val SAMPLE_NAMES = "陳志明、林建宏、黃俊傑、張家豪、李承翰、王冠宇、吳宗翰、劉彥廷、蔡宇軒、楊柏翰、" +
+            "許哲瑋、鄭凱文、謝昀廷、郭子豪、洪偉倫、邱品睿、曾冠廷、廖育誠、賴俊宏、周柏宇"
+
+        fun sample(): AppData = AppData().addNames(ListRef.People, SAMPLE_NAMES).first
     }
 }
 

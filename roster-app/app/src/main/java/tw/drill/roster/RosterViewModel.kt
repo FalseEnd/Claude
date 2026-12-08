@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
 
-private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
 /** 所有資料存成一段 JSON，放在手機本機。 */
 class RosterStore(context: Context) {
@@ -17,6 +17,7 @@ class RosterStore(context: Context) {
 
     fun load(): AppData = prefs.getString("data", null)
         ?.let { runCatching { json.decodeFromString<AppData>(it) }.getOrNull() }
+        ?.migrated()
         ?: AppData()
 
     fun save(d: AppData) = prefs.edit().putString("data", json.encodeToString(AppData.serializer(), d)).apply()

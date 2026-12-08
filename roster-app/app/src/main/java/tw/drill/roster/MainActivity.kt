@@ -30,8 +30,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             RosterTheme {
                 val data by vm.data.collectAsStateWithLifecycle()
-                // null＝主畫面；其他＝設定頁的分頁
-                var settings by rememberSaveable { mutableStateOf<Int?>(null) }
+                // null＝主畫面；其他＝要打開的設定清單（ListRef.key）
+                var settings by rememberSaveable { mutableStateOf<String?>(null) }
                 BackHandler(enabled = settings != null) { settings = null }
                 AnimatedContent(
                     targetState = settings,
@@ -44,9 +44,9 @@ class MainActivity : ComponentActivity() {
                     label = "screen",
                 ) { tab ->
                     if (tab != null) {
-                        SettingsScreen(data = data, onUpdate = vm::update, onBack = { settings = null }, initialTab = tab)
+                        SettingsScreen(data = data, onUpdate = vm::update, onBack = { settings = null }, initial = ListRef.parse(tab))
                     } else {
-                        MainScreen(data = data, onUpdate = vm::update, onOpenSettings = { settings = it?.ordinal ?: 0 })
+                        MainScreen(data = data, onUpdate = vm::update, onOpenSettings = { settings = (it ?: ListRef.People).key })
                     }
                 }
             }

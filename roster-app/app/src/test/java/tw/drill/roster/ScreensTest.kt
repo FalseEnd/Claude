@@ -33,7 +33,7 @@ class ScreensTest {
 
     private fun demo(): AppData {
         var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay())
-        fun id(n: String) = (d.people + d.absenceTypes + d.drillTasks + d.guardSlots).first { it.name == n }.id
+        fun id(n: String) = (d.people + d.absenceTypes + d.tasks + d.guardSlots).first { it.name == n }.id
         d = d.setAbsenceMembers(id("休假"), setOf(id("陳志明"), id("林建宏")))
         d = d.setAbsenceMembers(id("公差"), setOf(id("黃俊傑")))
         d = d.setTaskMembers(id("體能訓練"), setOf(id("張家豪"), id("李承翰"), id("王冠宇"), id("吳宗翰"), id("劉彥廷")))
@@ -60,8 +60,8 @@ class ScreensTest {
     @Test fun inProgress() = main("02_main", demo())
     @Test fun dark() = main("03_main_dark", demo(), dark = true)
     @Test fun done() = main("04_done", demo().let { it.autoDistribute(it.tasks.map { t -> t.id }) })
-    @Test fun maint() = main("05_maint", demo().copy(mode = Mode.MAINT))
-    @Test fun shoot() = main("05b_shoot", demo().copy(mode = Mode.SHOOT))
+    @Test fun maint() = main("05_maint", demo().select("r-maint"))
+    @Test fun shoot() = main("05b_shoot", demo().select("r-shoot"))
     @Test fun preview() = main("06_preview", demo(), preview = true)
 
     @Test fun picker() {
