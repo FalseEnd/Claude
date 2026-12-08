@@ -73,7 +73,7 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
 private fun placeholder(ref: ListRef) = when (ref) {
     ListRef.People -> "王小明\n李大華\n陳志明"
     ListRef.Rosters -> "夜間演習\n裝備檢查"
-    ListRef.Guard -> "0600-0800\n0800-1000"
+    ListRef.Guard -> "06-08\n0630-0830"
     else -> "一行一個"
 }
 

@@ -32,15 +32,15 @@ class ScreensTest {
     @get:Rule val compose = createComposeRule()
 
     private fun demo(): AppData {
-        var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay())
+        var d = AppData.sample().copy(dateEpochDay = LocalDate.of(2026, 12, 8).toEpochDay()).select("r-shoot")
         fun id(n: String) = (d.people + d.absenceTypes + d.tasks + d.guardSlots).first { it.name == n }.id
         d = d.setAbsenceMembers(id("休假"), setOf(id("陳志明"), id("林建宏")))
         d = d.setAbsenceMembers(id("公差"), setOf(id("黃俊傑")))
-        d = d.setTaskMembers(id("體能訓練"), setOf(id("張家豪"), id("李承翰"), id("王冠宇"), id("吳宗翰"), id("劉彥廷")))
-        d = d.setTaskMembers(id("射擊預習"), setOf(id("蔡宇軒"), id("楊柏翰"), id("許哲瑋"), id("鄭凱文")))
-        d = d.setTaskMembers(id("衛哨勤務"), setOf(id("謝昀廷"), id("郭子豪")))
-        d = d.setGuardMembers(id("0600-0800"), setOf(id("洪偉倫")))
-        d = d.setGuardMembers(id("0800-1000"), setOf(id("邱品睿"), id("曾冠廷")))
+        d = d.setTaskMembers(id("佈置靶場勤務"), setOf(id("張家豪"), id("李承翰"), id("王冠宇"), id("吳宗翰"), id("劉彥廷")))
+        d = d.setTaskMembers(id("第一波"), setOf(id("蔡宇軒"), id("楊柏翰"), id("許哲瑋"), id("鄭凱文")))
+        d = d.setTaskMembers(id("第二波"), setOf(id("謝昀廷"), id("郭子豪")))
+        d = d.setGuardMembers(id("06-08"), setOf(id("洪偉倫")))
+        d = d.setGuardMembers(id("08-10"), setOf(id("邱品睿"), id("曾冠廷")))
         return d
     }
 
@@ -61,13 +61,13 @@ class ScreensTest {
     @Test fun dark() = main("03_main_dark", demo(), dark = true)
     @Test fun done() = main("04_done", demo().let { it.autoDistribute(it.tasks.map { t -> t.id }) })
     @Test fun maint() = main("05_maint", demo().select("r-maint"))
-    @Test fun shoot() = main("05b_shoot", demo().select("r-shoot"))
+    @Test fun drill() = main("05b_drill", demo().select("r-drill"))
     @Test fun preview() = main("06_preview", demo(), preview = true)
 
     @Test fun picker() {
         var data by mutableStateOf(demo())
         compose.setContent { RosterTheme { MainScreen(data = data, onUpdate = { data = it(data) }, onOpenSettings = {}) } }
-        compose.onNodeWithContentDescription("選擇射擊預習 人員").performClick()
+        compose.onNodeWithContentDescription("選擇第一波 人員").performClick()
         compose.mainClock.advanceTimeBy(1500)
         captureScreenRoboImage("build/screens/07_picker.png")
     }

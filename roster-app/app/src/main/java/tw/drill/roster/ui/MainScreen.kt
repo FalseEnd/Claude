@@ -201,7 +201,7 @@ fun MainScreen(
                 SectionTitle(
                     icon = Icons.Default.EventBusy,
                     title = "事故",
-                    trailing = "共 ${data.absentCount} 員",
+                    trailing = "共 ${data.absentCount} 人",
                     tint = MaterialTheme.colorScheme.tertiary,
                 )
             }
@@ -253,7 +253,7 @@ fun MainScreen(
                     Text(data.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "已分配 $done / ${data.present.size}",
+                        if (data.tasks.isEmpty()) "" else "已分配 $done / ${data.present.size}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -269,7 +269,7 @@ fun MainScreen(
                 val progress by animateFloatAsState(
                     if (data.present.isEmpty()) 1f else done.toFloat() / data.present.size, label = "p",
                 )
-                LinearProgressIndicator(
+                if (data.tasks.isNotEmpty()) LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp).height(6.dp)
                         .clip(CircleShape),
@@ -288,12 +288,22 @@ fun MainScreen(
                 }
             }
             if (data.tasks.isEmpty()) {
-                item {
-                    Text(
-                        "${data.title}還沒有項目，點右上「編輯項目」新增。",
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                item(key = "no-tasks") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).animateItem(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = LocalExtra.current.okContainer,
+                        contentColor = LocalExtra.current.onOkContainer,
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CheckCircle, null, tint = LocalExtra.current.ok)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "${data.title}不分項目，在營 ${data.present.size} 人都參加。需要分組再點「編輯項目」新增。",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
             }
             items(data.tasks, key = { "t-" + data.currentId + it.id }) { t ->
@@ -611,7 +621,6 @@ private fun Stat(label: String, value: Int, color: Color, modifier: Modifier) {
         Text(label, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
         Row(verticalAlignment = Alignment.Bottom) {
             Text("$value", color = color, fontSize = 38.sp, fontWeight = FontWeight.Black, lineHeight = 42.sp)
-            Text("員", color = color.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
         }
     }
 }
@@ -737,7 +746,7 @@ private fun CountBadge(n: Int, color: Color) {
         Modifier.clip(CircleShape).background(if (n == 0) color.copy(alpha = 0.12f) else color).padding(horizontal = 9.dp, vertical = 2.dp),
     ) {
         Text(
-            "${n}員",
+            "$n",
             color = if (n == 0) color else MaterialTheme.colorScheme.surface,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
@@ -778,7 +787,7 @@ private fun AddPill(label: String, onClick: () -> Unit) {
 private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit) {
     val left = data.unassigned
     val extra = LocalExtra.current
-    if (data.present.isEmpty()) return
+    if (data.present.isEmpty() || data.tasks.isEmpty()) return
     if (left.isEmpty()) {
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),

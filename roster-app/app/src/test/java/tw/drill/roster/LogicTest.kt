@@ -16,6 +16,7 @@ class LogicTest {
         (people + absenceTypes + rosters.map { Item(it.id, it.name) } + guardSlots).firstOrNull { it.name == name }?.id
             ?: current!!.tasks.first { it.name == name }.id
     private fun AppData.on(rosterName: String) = select(id(rosterName))
+    private fun shoot() = base().on("射擊編組")
 
     @Test fun parseSplitsOnCommonSeparatorsButKeepsSpaces() {
         assertEquals(listOf("上兵 王小明", "李大華", "陳一"), parseNames("上兵 王小明\n李大華、陳一,\n\n陳一"))
@@ -27,7 +28,7 @@ class LogicTest {
         assertEquals(7, d.people.size)
     }
 
-    @Test fun defaultRosters() {
+    @Test fun defaultRosterList() {
         assertEquals(listOf("操課編組", "週保養編組", "射擊編組", "測驗編組", "連主檢編組"), base().rosters.map { it.name })
         assertEquals("操課編組", base().title)
     }
@@ -45,30 +46,30 @@ class LogicTest {
     }
 
     @Test fun becomingAbsentRemovesAssignmentInEveryRoster() {
-        var d = base()
-        d = d.setTaskMembers(d.id("體能訓練"), setOf(d.id("甲")))
+        var d = shoot()
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
         d = d.on("週保養編組").let { it.setTaskMembers(it.id("武器保養"), setOf(it.id("甲"))) }
         d = d.markAbsent(d.id("甲"), d.id("病假"))
         assertTrue(d.rosters.all { it.assign.isEmpty() })
     }
 
     @Test fun absentPeopleCannotBeAssigned() {
-        var d = base()
+        var d = shoot()
         d = d.markAbsent(d.id("甲"), d.id("休假"))
-        d = d.setTaskMembers(d.id("體能訓練"), setOf(d.id("甲"), d.id("乙")))
-        assertEquals(listOf("乙"), d.membersOf(d.id("體能訓練")).map { it.name })
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲"), d.id("乙")))
+        assertEquals(listOf("乙"), d.membersOf(d.id("第一波")).map { it.name })
     }
 
     @Test fun rostersKeepSeparateAssignments() {
-        var d = base()
-        d = d.setTaskMembers(d.id("體能訓練"), setOf(d.id("甲")))
-        assertEquals(6, d.on("射擊編組").unassigned.size)
-        assertEquals(5, d.on("射擊編組").on("操課編組").unassigned.size)
+        var d = shoot()
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
+        assertEquals(6, d.on("週保養編組").unassigned.size)
+        assertEquals(5, d.on("週保養編組").on("射擊編組").unassigned.size)
     }
 
     @Test fun autoDistributeFillsSmallestFirst() {
-        var d = base()
-        val a = d.id("體能訓練"); val b = d.id("射擊預習")
+        var d = shoot()
+        val a = d.id("第一波"); val b = d.id("第二波")
         d = d.setTaskMembers(a, setOf(d.id("甲"), d.id("乙")))
         d = d.autoDistribute(listOf(a, b))
         assertTrue(d.unassigned.isEmpty())
@@ -77,9 +78,9 @@ class LogicTest {
     }
 
     @Test fun removingTaskReturnsPeopleToPool() {
-        var d = base()
-        d = d.setTaskMembers(d.id("體能訓練"), setOf(d.id("甲")))
-        d = d.remove(ListRef.Tasks(d.currentId), d.id("體能訓練"))
+        var d = shoot()
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
+        d = d.remove(ListRef.Tasks(d.currentId), d.id("第一波"))
         assertEquals(6, d.unassigned.size)
     }
 
@@ -96,7 +97,7 @@ class LogicTest {
         d = d.addNames(ListRef.Tasks(d.currentId), "第一組\n第二組").first
         d = d.setTaskMembers(d.id("第一組"), setOf(d.id("甲")))
         assertTrue(d.toText().startsWith("12/08 夜間演習編組\n"))
-        assertTrue(d.toText().contains("第一組（1員）：甲"))
+        assertTrue(d.toText().contains("第一組（1）：甲"))
         // 改名：自動補「編組」，項目和分配保留
         d = d.rename(ListRef.Rosters, d.currentId, "夜訓")
         assertEquals("夜訓編組", d.title)
@@ -117,38 +118,58 @@ class LogicTest {
         val shoot = d.id("射擊編組")
         d = d.move(ListRef.Rosters, shoot, -2)
         assertEquals("射擊編組", d.rosters.first().name)
-        assertEquals(listOf("第一波", "第二波", "第三波", "第四波"), d.roster(shoot)!!.tasks.map { it.name })
+        assertEquals(listOf("佈置靶場勤務", "第一波", "第二波", "第三波", "第四波"), d.roster(shoot)!!.tasks.map { it.name })
     }
 
     @Test fun textFormat() {
-        var d = base()
+        var d = shoot()
         d = d.setAbsenceMembers(d.id("休假"), setOf(d.id("甲"), d.id("乙")))
-        d = d.setTaskMembers(d.id("體能訓練"), setOf(d.id("丙"), d.id("丁")))
-        d = d.setTaskMembers(d.id("衛哨勤務"), setOf(d.id("戊")))
+        d = d.setTaskMembers(d.id("佈置靶場勤務"), setOf(d.id("丙"), d.id("丁")))
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("戊")))
         assertEquals(
             """
-            12/08 操課編組
-            實到：4員　應到：6員　事故：2員
+            12/08 射擊編組
+            實到：4　應到：6　事故：2
 
             【事故】
-            休假（2員）：甲、乙
+            休假（2）：甲、乙
 
             【編組】
-            體能訓練（2員）：丙、丁
-            衛哨勤務（1員）：戊
-            未分配（1員）：己
+            佈置靶場勤務（2）：丙、丁
+            第一波（1）：戊
+            未分配（1）：己
             """.trimIndent(),
             d.toText(),
         )
     }
 
+    @Test fun drillHasNoItemsSoNobodyIsUnassigned() {
+        var d = base()
+        assertEquals("操課編組", d.title)
+        assertTrue(d.tasks.isEmpty())
+        assertTrue(d.unassigned.isEmpty())
+        d = d.setAbsenceMembers(d.id("休假"), setOf(d.id("甲")))
+        assertEquals("12/08 操課編組\n實到：5　應到：6　事故：1\n\n【事故】\n休假（1）：甲", d.toText())
+    }
+
+    @Test fun shootingStartsWithRangeSetup() {
+        assertEquals(listOf("佈置靶場勤務", "第一波", "第二波", "第三波", "第四波"), shoot().tasks.map { it.name })
+    }
+
+    @Test fun guardTimesSkipZeroMinutes() {
+        assertEquals("06-08", base().guardSlots.first().name)
+        assertEquals("06-08", shortTime("0600-0800"))
+        assertEquals("0630-0830", shortTime("0630-0830"))
+        assertEquals("夜哨", shortTime("夜哨"))
+    }
+
     @Test fun guardSchedule() {
         var d = base()
-        val s1 = d.id("0600-0800"); val s2 = d.id("2200-2400")
+        val s1 = d.id("06-08"); val s2 = d.id("22-24")
         d = d.setGuardMembers(s1, setOf(d.id("乙"), d.id("甲")))
         d = d.toggleGuard(s2, d.id("甲"))
         assertEquals(listOf("甲", "乙"), d.guardOf(s1).map { it.name })
-        assertTrue(d.toText().endsWith("【衛哨】\n0600-0800：甲、乙\n2200-2400：甲"))
+        assertTrue(d.toText().endsWith("【衛哨】\n06-08：甲、乙\n22-24：甲"))
         d = d.markAbsent(d.id("甲"), d.id("休假"))
         assertEquals(listOf("乙"), d.guardOf(s1).map { it.name })
         d = d.rename(ListRef.Guard, s1, "0630-0830")
@@ -177,8 +198,33 @@ class LogicTest {
         assertEquals(listOf("擦槍"), d.roster("r-maint")!!.tasks.map { it.name })
         assertEquals(5, d.rosters.size)
         assertEquals(null, d.drillTasks)
+        assertEquals("06-08", d.guardSlots.first().name)
         // 存回去再讀，不會重複轉換
         val again = json.decodeFromString<AppData>(json.encodeToString(AppData.serializer(), d)).migrated()
         assertEquals(d, again)
+    }
+
+    @Test fun upgradesUntouchedOldDefaults() {
+        // 上一版存的資料：操課還有舊的預設項目、射擊沒有佈置靶場、衛哨時段有分鐘
+        val old = defaultRosters().map {
+            when (it.id) {
+                "r-drill" -> it.copy(tasks = items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務"))
+                "r-shoot" -> it.copy(tasks = items("第一波", "第二波", "第三波", "第四波"), assign = mapOf("p1" to items("第一波").first().id))
+                else -> it
+            }
+        }
+        val d = AppData(
+            rosters = old,
+            guardSlots = listOf(Item("g1", "0600-0800"), Item("g2", "0630-0830")),
+        ).migrated()
+        assertTrue(d.roster("r-drill")!!.tasks.isEmpty())
+        assertEquals("佈置靶場勤務", d.roster("r-shoot")!!.tasks.first().name)
+        assertEquals(mapOf("p1" to items("第一波").first().id), d.roster("r-shoot")!!.assign)
+        assertEquals(listOf("06-08", "0630-0830"), d.guardSlots.map { it.name })
+        // 使用者改過的不動
+        val custom = AppData(rosters = defaultRosters().map { if (it.id == "r-drill") it.copy(tasks = items("自訂")) else it }).migrated()
+        assertEquals(listOf("自訂"), custom.roster("r-drill")!!.tasks.map { it.name })
+        // 再跑一次結果不變
+        assertEquals(d, d.migrated())
     }
 }

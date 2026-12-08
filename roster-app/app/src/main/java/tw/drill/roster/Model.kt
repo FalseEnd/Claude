@@ -35,12 +35,21 @@ sealed class ListRef(val key: String, val title: String, val unit: String) {
 }
 
 fun defaultRosters(): List<Roster> = listOf(
-    Roster("r-drill", "操課編組", items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務")),
+    // 操課不分項目：在營人員都參加
+    Roster("r-drill", "操課編組"),
     Roster("r-maint", "週保養編組", items("武器保養", "車輛保養", "通信裝備保養", "寢室內務", "環境整理", "庫房整理")),
-    Roster("r-shoot", "射擊編組", items("第一波", "第二波", "第三波", "第四波")),
+    Roster("r-shoot", "射擊編組", listOf(RANGE_SETUP) + WAVES),
     Roster("r-exam", "測驗編組", items("第一梯次", "第二梯次", "第三梯次", "計分人員", "場地整理")),
     Roster("r-insp", "連主檢編組", items("寢室內務", "武器裝備", "環境整理", "庫房整理", "文書資料")),
 )
+
+private val RANGE_SETUP = Item("range-setup", "佈置靶場勤務")
+private val WAVES = items("第一波", "第二波", "第三波", "第四波")
+private val OLD_DRILL = items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務")
+
+/** 衛哨時段「0600-0800」→「06-08」：整點不寫分鐘。 */
+fun shortTime(name: String): String =
+    Regex("""^(\d{2})00-(\d{2})00$""").matchEntire(name)?.let { "${it.groupValues[1]}-${it.groupValues[2]}" } ?: name
 
 /** 編組名稱一律以「編組」結尾：輸入「夜間演習」會存成「夜間演習編組」。 */
 fun rosterName(raw: String): String = raw.trim().let { if (it.isEmpty() || it.endsWith("編組")) it else it + "編組" }
@@ -52,8 +61,8 @@ data class AppData(
     val rosters: List<Roster> = defaultRosters(),
     val currentId: String = "r-drill",
     val guardSlots: List<Item> = items(
-        "0600-0800", "0800-1000", "1000-1200", "1200-1400", "1400-1600", "1600-1800",
-        "1800-2000", "2000-2200", "2200-2400", "0000-0200", "0200-0400", "0400-0600",
+        "06-08", "08-10", "10-12", "12-14", "14-16", "16-18",
+        "18-20", "20-22", "22-24", "00-02", "02-04", "04-06",
     ),
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
     /** 人員 id → 事故類別 id */
@@ -83,7 +92,10 @@ data class AppData(
 
     fun absentOf(typeId: String): List<Item> = people.filter { absences[it.id] == typeId }
     fun membersOf(taskId: String): List<Item> = present.filter { assign[it.id] == taskId }
-    val unassigned: List<Item> get() = present.filter { p -> assign[p.id]?.let { t -> tasks.any { it.id == t } } != true }
+    /** 還沒分配的人。編組沒有項目（例如操課）時大家都參加，不算未分配。 */
+    val unassigned: List<Item> get() =
+        if (tasks.isEmpty()) emptyList()
+        else present.filter { p -> assign[p.id]?.let { t -> tasks.any { it.id == t } } != true }
 
     /** 該時段站哨的人（照名單順序，事故的人不算）。 */
     fun guardOf(slotId: String): List<Item> {
@@ -105,14 +117,34 @@ data class AppData(
     fun nameOf(id: String): String =
         (people + absenceTypes + rosters.flatMap { it.tasks } + guardSlots).firstOrNull { it.id == id }?.name ?: ""
 
+    /** 讀取舊資料時升級：先轉換舊版固定三種編組，再套用新的預設。 */
+    fun migrated(): AppData = fromLegacy().upgradeDefaults()
+
+    /**
+     * 只改還是舊預設、使用者沒動過的部分：
+     * 操課的舊預設項目拿掉、射擊加上佈置靶場勤務、衛哨整點時段去掉分鐘。
+     */
+    private fun upgradeDefaults(): AppData = copy(
+        rosters = rosters.map { r ->
+            when {
+                r.id == "r-drill" && r.tasks == OLD_DRILL -> r.copy(tasks = emptyList(), assign = emptyMap())
+                r.id == "r-shoot" && r.tasks == WAVES -> r.copy(tasks = listOf(RANGE_SETUP) + WAVES)
+                else -> r
+            }
+        },
+        guardSlots = guardSlots.map { it.copy(name = shortTime(it.name)) },
+    )
+
     /** 舊版資料（操課／射擊／週保養三種固定編組）轉成新的編組清單。 */
-    fun migrated(): AppData {
+    private fun fromLegacy(): AppData {
         if (listOf(mode, drillTasks, shootTasks, maintTasks, drillAssign, shootAssign, maintAssign).all { it == null }) return this
         fun Roster.from(t: List<Item>?, a: Map<String, String>?) = copy(tasks = t ?: tasks, assign = a ?: assign)
+        // 舊版沒有 shootTasks 時，以舊的預設波次為準（之後 upgradeDefaults 會補上佈置靶場勤務）
+        val legacyShoot = shootTasks ?: WAVES
         val next = rosters.map {
             when (it.id) {
-                "r-drill" -> it.from(drillTasks, drillAssign)
-                "r-shoot" -> it.from(shootTasks, shootAssign)
+                "r-drill" -> it.from(drillTasks ?: OLD_DRILL, drillAssign)
+                "r-shoot" -> it.from(legacyShoot, shootAssign)
                 "r-maint" -> it.from(maintTasks, maintAssign)
                 else -> it
             }
@@ -248,7 +280,7 @@ data class AppData(
 
     fun toText(): String = buildString {
         appendLine("${mmdd(date)} $title")
-        append("實到：${actual}員　應到：${expected}員　事故：${absentCount}員")
+        append("實到：$actual　應到：$expected　事故：$absentCount")
 
         val absentGroups = absenceTypes.map { it to absentOf(it.id) }.filter { it.second.isNotEmpty() }
         if (absentGroups.isNotEmpty()) {
@@ -257,7 +289,7 @@ data class AppData(
             append("【事故】")
             for ((t, ps) in absentGroups) {
                 appendLine()
-                append("${t.name}（${ps.size}員）：${ps.joinToString("、") { it.name }}")
+                append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
             }
         }
 
@@ -269,11 +301,11 @@ data class AppData(
             append("【編組】")
             for ((t, ps) in taskGroups) {
                 appendLine()
-                append("${t.name}（${ps.size}員）：${ps.joinToString("、") { it.name }}")
+                append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
             }
             if (left.isNotEmpty()) {
                 appendLine()
-                append("未分配（${left.size}員）：${left.joinToString("、") { it.name }}")
+                append("未分配（${left.size}）：${left.joinToString("、") { it.name }}")
             }
         }
 
