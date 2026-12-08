@@ -41,6 +41,10 @@
 
 所有資料只存在手機裡，關掉 App 再打開會保留上次的名單和編組；誤刪可以按提示列的「復原」。
 
+## 安裝
+
+把 [`DrillRoster.apk`](DrillRoster.apk) 傳到手機安裝（第一次要允許「安裝不明來源的應用程式」）。支援 Android 8.0 以上。
+
 ## 建置
 
 需要 JDK 17 以上與 Android SDK（裝 Android Studio 最簡單）：
