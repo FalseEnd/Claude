@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.DrillRoster" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="bg">#F5F4EC</color>
+    <color name="ic_bg">#3E4F25</color>
+</resources>

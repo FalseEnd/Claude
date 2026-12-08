@@ -39,6 +39,7 @@
 | [`docker-compose.yml`](docker-compose.yml) | 一行指令啟動伺服器＋資料庫 |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 設計文件：介面風格、功能規格、隱私原則、系統架構 |
 | [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | 架設與連線教學 |
+| [`roster-app/`](roster-app) | 另一個小工具：操課／週保養編組助手（Android），見 [roster-app/README.md](roster-app/README.md) |
 | [`prototype/`](prototype) | 最早的網頁互動原型；`core.js` 是伺服器也在用的共用邏輯 |
 
 ## 建置 App

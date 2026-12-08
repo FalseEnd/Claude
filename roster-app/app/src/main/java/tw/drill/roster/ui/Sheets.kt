@@ -1,0 +1,358 @@
+package tw.drill.roster.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import tw.drill.roster.AppData
+import tw.drill.roster.Item
+
+/**
+ * 從名單點選人員。groups 依序顯示（例如「待分配」「已在其他組」），
+ * statusOf 讓已經有歸屬的人顯示目前在哪。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PickerSheet(
+    title: String,
+    groups: List<Pair<String, List<Item>>>,
+    initial: Set<String>,
+    statusOf: (Item) -> String?,
+    quickLabel: String?,
+    quickIds: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit,
+) {
+    val selected = remember { mutableStateListOf<String>().apply { addAll(initial) } }
+    var query by remember { mutableStateOf("") }
+    val total = groups.sumOf { it.second.size }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.navigationBarsPadding()) {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "已選 ${selected.size} 員．點名字選取或取消",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (quickLabel != null && quickIds.isNotEmpty()) {
+                    TextButton(onClick = { quickIds.forEach { if (it !in selected) selected.add(it) } }) { Text(quickLabel) }
+                }
+                if (selected.isNotEmpty()) {
+                    TextButton(onClick = { selected.clear() }) { Text("清除") }
+                }
+            }
+            if (total > 15) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜尋名字") },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "清除搜尋") }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            LazyColumn(
+                Modifier.weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                groups.forEach { (label, people) ->
+                    val shown = people.filter { query.isBlank() || query.trim() in it.name }
+                    if (shown.isEmpty()) return@forEach
+                    item(key = "h-$label") {
+                        Text(
+                            "$label（${shown.size}）",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+                        )
+                    }
+                    item(key = "g-$label") {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            shown.forEach { p ->
+                                SelectChip(
+                                    name = p.name,
+                                    status = statusOf(p),
+                                    selected = p.id in selected,
+                                    onClick = { if (p.id in selected) selected.remove(p.id) else selected.add(p.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (total == 0) {
+                    item { Text("沒有可以選的人", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(8.dp)) }
+                }
+            }
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(52.dp)) { Text("取消") }
+                Button(onClick = { onConfirm(selected.toSet()) }, modifier = Modifier.weight(2f).height(52.dp)) {
+                    Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("確定（${selected.size} 員）", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectChip(name: String, status: String?, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) cs.primary else cs.surfaceContainerLowest,
+        contentColor = if (selected) cs.onPrimary else cs.onSurface,
+        border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
+    ) {
+        Row(
+            Modifier.heightIn(min = 40.dp).padding(start = if (selected) 10.dp else 16.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selected) {
+                Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            if (status != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) cs.onPrimary.copy(alpha = 0.75f) else cs.outline,
+                )
+            }
+        }
+    }
+}
+
+/** 點單一人員：直接指派工作、標記事故或移出。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PersonSheet(
+    data: AppData,
+    person: Item,
+    onDismiss: () -> Unit,
+    onAssign: (String?) -> Unit,
+    onAbsent: (String?) -> Unit,
+) {
+    val absentType = data.absences[person.id]
+    val task = data.assign[person.id]?.takeIf { absentType == null }
+    val status = when {
+        absentType != null -> "事故：${data.nameOf(absentType)}"
+        task != null -> "目前：${data.nameOf(task)}"
+        else -> "還沒有任務"
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        person.name.takeLast(2),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(person.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text("指派到", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                data.tasks.forEach { t ->
+                    OptionPill(
+                        label = "${t.name}  ${data.membersOf(t.id).size}",
+                        selected = t.id == task,
+                        color = MaterialTheme.colorScheme.primary,
+                        onColor = MaterialTheme.colorScheme.onPrimary,
+                    ) { onAssign(t.id) }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text("或標記事故", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                data.absenceTypes.forEach { t ->
+                    OptionPill(
+                        label = t.name,
+                        selected = t.id == absentType,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        onColor = MaterialTheme.colorScheme.onTertiary,
+                    ) { onAbsent(t.id) }
+                }
+            }
+
+            if (absentType != null || task != null) {
+                Spacer(Modifier.height(20.dp))
+                OutlinedButton(
+                    onClick = { if (absentType != null) onAbsent(null) else onAssign(null) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) { Text(if (absentType != null) "取消事故，回到在營" else "移出${data.nameOf(task!!)}，改回待分配") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionPill(label: String, selected: Boolean, color: Color, onColor: Color, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) color else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = if (selected) onColor else MaterialTheme.colorScheme.onSurface,
+        border = if (selected) null else BorderStroke(1.dp, color.copy(alpha = 0.35f)),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** 預覽要送出的文字。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PreviewSheet(
+    text: String,
+    unassigned: Int,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp)) {
+            Text(
+                "預覽",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
+            )
+            if (unassigned > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.WarningAmber, null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("還有 $unassigned 員沒有任務", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.1f,
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                    )
+                }
+            }
+            Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onCopy, modifier = Modifier.weight(1f).height(52.dp)) {
+                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("複製文字", fontWeight = FontWeight.Bold)
+                }
+                FilledTonalButton(onClick = onShare, modifier = Modifier.weight(1f).height(52.dp)) {
+                    Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("分享到 LINE 等")
+                }
+            }
+        }
+    }
+}
