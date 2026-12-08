@@ -161,9 +161,7 @@ data class AppData(
 
     fun toText(): String = buildString {
         appendLine("${mmdd(date)} ${mode.label}")
-        appendLine("實到：${actual}員")
-        appendLine("事故：${absentCount}員")
-        append("應到：${expected}員")
+        append("實到：${actual}員　應到：${expected}員　事故：${absentCount}員")
 
         val absentGroups = absenceTypes.map { it to absentOf(it.id) }.filter { it.second.isNotEmpty() }
         if (absentGroups.isNotEmpty()) {

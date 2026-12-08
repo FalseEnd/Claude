@@ -463,9 +463,9 @@ private fun Hero(
         Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Stat("實到", data.actual, Color.White, Modifier.weight(1f))
             StatDivider()
-            Stat("事故", data.absentCount, Color(0xFFFFC7A8), Modifier.weight(1f))
-            StatDivider()
             Stat("應到", data.expected, Color.White.copy(alpha = 0.9f), Modifier.weight(1f))
+            StatDivider()
+            Stat("事故", data.absentCount, Color(0xFFFFC7A8), Modifier.weight(1f))
         }
     }
 }
