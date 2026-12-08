@@ -201,6 +201,7 @@ fun PersonSheet(
     onDismiss: () -> Unit,
     onAssign: (String?) -> Unit,
     onAbsent: (String?) -> Unit,
+    onToggleGuard: (String) -> Unit,
 ) {
     val absentType = data.absences[person.id]
     val task = data.assign[person.id]?.takeIf { absentType == null }
@@ -245,6 +246,23 @@ fun PersonSheet(
                         color = MaterialTheme.colorScheme.primary,
                         onColor = MaterialTheme.colorScheme.onPrimary,
                     ) { onAssign(t.id) }
+                }
+            }
+
+            if (data.guardSlots.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text("衛哨（可複選）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(8.dp))
+                val mine = data.guardSlotsOf(person.id).map { it.id }.toSet()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    data.guardSlots.forEach { g ->
+                        OptionPill(
+                            label = g.name,
+                            selected = g.id in mine,
+                            color = MaterialTheme.colorScheme.secondary,
+                            onColor = MaterialTheme.colorScheme.onSecondary,
+                        ) { onToggleGuard(g.id) }
+                    }
                 }
             }
 

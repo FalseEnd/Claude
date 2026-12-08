@@ -30,21 +30,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             RosterTheme {
                 val data by vm.data.collectAsStateWithLifecycle()
-                var settings by rememberSaveable { mutableStateOf(false) }
-                BackHandler(enabled = settings) { settings = false }
+                // null＝主畫面；其他＝設定頁的分頁
+                var settings by rememberSaveable { mutableStateOf<Int?>(null) }
+                BackHandler(enabled = settings != null) { settings = null }
                 AnimatedContent(
                     targetState = settings,
+                    contentKey = { it != null },
                     transitionSpec = {
-                        val dir = if (targetState) 1 else -1
+                        val dir = if (targetState != null) 1 else -1
                         (slideInHorizontally { it * dir / 4 } + fadeIn()) togetherWith
                             (slideOutHorizontally { -it * dir / 4 } + fadeOut())
                     },
                     label = "screen",
-                ) { inSettings ->
-                    if (inSettings) {
-                        SettingsScreen(data = data, onUpdate = vm::update, onBack = { settings = false })
+                ) { tab ->
+                    if (tab != null) {
+                        SettingsScreen(data = data, onUpdate = vm::update, onBack = { settings = null }, initialTab = tab)
                     } else {
-                        MainScreen(data = data, onUpdate = vm::update, onOpenSettings = { settings = true })
+                        MainScreen(data = data, onUpdate = vm::update, onOpenSettings = { settings = it?.ordinal ?: 0 })
                     }
                 }
             }

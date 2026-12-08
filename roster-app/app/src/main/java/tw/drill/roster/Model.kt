@@ -6,21 +6,24 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Serializable
-enum class Mode(val label: String) {
-    DRILL("操課編組"),
-    MAINT("週保養編組"),
+enum class Mode(val label: String, val itemTitle: String) {
+    DRILL("操課編組", "操課項目"),
+    SHOOT("射擊編組", "射擊波次"),
+    MAINT("週保養編組", "保養項目"),
 }
 
 /** 人員、事故類別、工作項目都用同一種結構：固定 id + 可改的名字。 */
 @Serializable
 data class Item(val id: String, val name: String)
 
-/** 設定頁的四份清單。 */
+/** 設定頁的清單。 */
 enum class ListKind(val title: String, val unit: String) {
     PEOPLE("人員", "人"),
     ABSENCE("事故", "項"),
     DRILL("操課項目", "項"),
+    SHOOT("射擊波次", "波"),
     MAINT("保養項目", "項"),
+    GUARD("衛哨時間", "個時段"),
 }
 
 @Serializable
@@ -28,18 +31,39 @@ data class AppData(
     val people: List<Item> = emptyList(),
     val absenceTypes: List<Item> = items("休假", "輪休", "公差", "病假", "事假", "外訓", "住院"),
     val drillTasks: List<Item> = items("體能訓練", "基本教練", "射擊預習", "戰鬥教練", "衛哨勤務", "公差勤務"),
+    val shootTasks: List<Item> = items("第一波", "第二波", "第三波", "第四波"),
     val maintTasks: List<Item> = items("武器保養", "車輛保養", "通信裝備保養", "寢室內務", "環境整理", "庫房整理"),
+    val guardSlots: List<Item> = items(
+        "0600-0800", "0800-1000", "1000-1200", "1200-1400", "1400-1600", "1600-1800",
+        "1800-2000", "2000-2200", "2200-2400", "0000-0200", "0200-0400", "0400-0600",
+    ),
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
     val mode: Mode = Mode.DRILL,
     /** 人員 id → 事故類別 id */
     val absences: Map<String, String> = emptyMap(),
-    /** 人員 id → 工作項目 id（操課、保養各一份，切換不會互相覆蓋） */
+    /** 人員 id → 工作項目 id（操課、射擊、保養各一份，切換不會互相覆蓋） */
     val drillAssign: Map<String, String> = emptyMap(),
+    val shootAssign: Map<String, String> = emptyMap(),
     val maintAssign: Map<String, String> = emptyMap(),
+    /** 衛哨時段 id → 站哨人員 id（一個時段可以多人，一個人也可以站多班） */
+    val guard: Map<String, List<String>> = emptyMap(),
 ) {
     val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay)
-    val tasks: List<Item> get() = if (mode == Mode.DRILL) drillTasks else maintTasks
-    val assign: Map<String, String> get() = if (mode == Mode.DRILL) drillAssign else maintAssign
+    val tasks: List<Item> get() = when (mode) {
+        Mode.DRILL -> drillTasks
+        Mode.SHOOT -> shootTasks
+        Mode.MAINT -> maintTasks
+    }
+    val assign: Map<String, String> get() = when (mode) {
+        Mode.DRILL -> drillAssign
+        Mode.SHOOT -> shootAssign
+        Mode.MAINT -> maintAssign
+    }
+    val taskKind: ListKind get() = when (mode) {
+        Mode.DRILL -> ListKind.DRILL
+        Mode.SHOOT -> ListKind.SHOOT
+        Mode.MAINT -> ListKind.MAINT
+    }
 
     val present: List<Item> get() = people.filter { it.id !in absences }
     val absentCount: Int get() = people.count { it.id in absences }
@@ -50,38 +74,61 @@ data class AppData(
     fun membersOf(taskId: String): List<Item> = present.filter { assign[it.id] == taskId }
     val unassigned: List<Item> get() = present.filter { p -> assign[p.id]?.let { t -> tasks.any { it.id == t } } != true }
 
+    /** 該時段站哨的人（照名單順序，事故的人不算）。 */
+    fun guardOf(slotId: String): List<Item> {
+        val ids = guard[slotId].orEmpty().toSet()
+        return present.filter { it.id in ids }
+    }
+    fun guardSlotsOf(personId: String): List<Item> = guardSlots.filter { personId in guard[it.id].orEmpty() }
+
     fun list(kind: ListKind): List<Item> = when (kind) {
         ListKind.PEOPLE -> people
         ListKind.ABSENCE -> absenceTypes
         ListKind.DRILL -> drillTasks
+        ListKind.SHOOT -> shootTasks
         ListKind.MAINT -> maintTasks
+        ListKind.GUARD -> guardSlots
     }
 
     fun nameOf(id: String): String =
-        (people + absenceTypes + drillTasks + maintTasks).firstOrNull { it.id == id }?.name ?: ""
+        (people + absenceTypes + drillTasks + shootTasks + maintTasks + guardSlots).firstOrNull { it.id == id }?.name ?: ""
 
     // ---------- 編組操作 ----------
 
-    private fun withAssign(map: Map<String, String>) =
-        if (mode == Mode.DRILL) copy(drillAssign = map) else copy(maintAssign = map)
-
-    /** 事故名單改成 selected：被選的人移入此事故（從工作中移除），沒被選的人回到在營。 */
-    fun setAbsenceMembers(typeId: String, selected: Set<String>): AppData {
-        val next = absences.filterValues { it != typeId } + selected.associateWith { typeId }
-        return copy(
-            absences = next,
-            drillAssign = drillAssign - selected,
-            maintAssign = maintAssign - selected,
-        )
+    private fun withAssign(map: Map<String, String>) = when (mode) {
+        Mode.DRILL -> copy(drillAssign = map)
+        Mode.SHOOT -> copy(shootAssign = map)
+        Mode.MAINT -> copy(maintAssign = map)
     }
+
+    /** 這些人不在營：從所有編組和衛哨中拿掉。 */
+    private fun release(ids: Set<String>) = copy(
+        drillAssign = drillAssign - ids,
+        shootAssign = shootAssign - ids,
+        maintAssign = maintAssign - ids,
+        guard = guard.mapValues { (_, l) -> l.filter { it !in ids } },
+    )
+
+    /** 事故名單改成 selected：被選的人移入此事故（從工作與衛哨中移除），沒被選的人回到在營。 */
+    fun setAbsenceMembers(typeId: String, selected: Set<String>): AppData =
+        release(selected).copy(absences = absences.filterValues { it != typeId } + selected.associateWith { typeId })
 
     fun markAbsent(personId: String, typeId: String?): AppData =
         if (typeId == null) copy(absences = absences - personId)
-        else copy(
-            absences = absences + (personId to typeId),
-            drillAssign = drillAssign - personId,
-            maintAssign = maintAssign - personId,
-        )
+        else release(setOf(personId)).copy(absences = absences + (personId to typeId))
+
+    /** 衛哨時段的人改成 selected（只收在營人員，照名單順序）。 */
+    fun setGuardMembers(slotId: String, selected: Set<String>): AppData {
+        val ids = present.map { it.id }.filter { it in selected }
+        return copy(guard = if (ids.isEmpty()) guard - slotId else guard + (slotId to ids))
+    }
+
+    fun toggleGuard(slotId: String, personId: String): AppData {
+        val cur = guard[slotId].orEmpty().toSet()
+        return setGuardMembers(slotId, if (personId in cur) cur - personId else cur + personId)
+    }
+
+    fun clearGuard(): AppData = copy(guard = emptyMap())
 
     /** 工作名單改成 selected（只會套用在在營人員上）。 */
     fun setTaskMembers(taskId: String, selected: Set<String>): AppData {
@@ -119,7 +166,9 @@ data class AppData(
         ListKind.PEOPLE -> copy(people = list)
         ListKind.ABSENCE -> copy(absenceTypes = list)
         ListKind.DRILL -> copy(drillTasks = list)
+        ListKind.SHOOT -> copy(shootTasks = list)
         ListKind.MAINT -> copy(maintTasks = list)
+        ListKind.GUARD -> copy(guardSlots = list)
     }
 
     /** 一次加入多個名字，重複的略過。回傳 (新資料, 實際加入數)。 */
@@ -148,12 +197,12 @@ data class AppData(
     fun remove(kind: ListKind, id: String): AppData {
         val d = withList(kind, list(kind).filter { it.id != id })
         return when (kind) {
-            ListKind.PEOPLE -> d.copy(
-                absences = absences - id, drillAssign = drillAssign - id, maintAssign = maintAssign - id,
-            )
+            ListKind.PEOPLE -> d.release(setOf(id)).copy(absences = absences - id)
             ListKind.ABSENCE -> d.copy(absences = absences.filterValues { it != id })
             ListKind.DRILL -> d.copy(drillAssign = drillAssign.filterValues { it != id })
+            ListKind.SHOOT -> d.copy(shootAssign = shootAssign.filterValues { it != id })
             ListKind.MAINT -> d.copy(maintAssign = maintAssign.filterValues { it != id })
+            ListKind.GUARD -> d.copy(guard = guard - id)
         }
     }
 
@@ -187,6 +236,17 @@ data class AppData(
             if (left.isNotEmpty()) {
                 appendLine()
                 append("未分配（${left.size}員）：${left.joinToString("、") { it.name }}")
+            }
+        }
+
+        val guardGroups = guardSlots.map { it to guardOf(it.id) }.filter { it.second.isNotEmpty() }
+        if (guardGroups.isNotEmpty()) {
+            appendLine()
+            appendLine()
+            append("【衛哨】")
+            for ((t, ps) in guardGroups) {
+                appendLine()
+                append("${t.name}：${ps.joinToString("、") { it.name }}")
             }
         }
     }

@@ -40,12 +40,15 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -88,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import tw.drill.roster.AppData
 import tw.drill.roster.Item
+import tw.drill.roster.ListKind
 import tw.drill.roster.Mode
 import tw.drill.roster.mmdd
 import tw.drill.roster.weekday
@@ -96,6 +100,7 @@ import tw.drill.roster.weekday
 sealed interface PickTarget {
     data class Absence(val typeId: String) : PickTarget
     data class Task(val taskId: String) : PickTarget
+    data class Guard(val slotId: String) : PickTarget
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -103,7 +108,7 @@ sealed interface PickTarget {
 fun MainScreen(
     data: AppData,
     onUpdate: ((AppData) -> AppData) -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (ListKind?) -> Unit,
     initialPreview: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -168,16 +173,17 @@ fun MainScreen(
                     data = data,
                     onPickDate = { showDate = true },
                     onMode = { m -> onUpdate { it.copy(mode = m) } },
-                    onSettings = onOpenSettings,
+                    onSettings = { onOpenSettings(null) },
                     onClearAbsences = { act("已清除事故") { it.clearAbsences() } },
                     onClearAssign = { act("已清除${data.mode.label}") { it.clearAssign() } },
+                    onClearGuard = { act("已清除衛哨") { it.clearGuard() } },
                 )
             }
 
             if (data.people.isEmpty()) {
                 item {
                     EmptyRoster(
-                        onSettings = onOpenSettings,
+                        onSettings = { onOpenSettings(ListKind.PEOPLE) },
                         onSample = { onUpdate { AppData.sample().copy(dateEpochDay = it.dateEpochDay, mode = it.mode) } },
                     )
                 }
@@ -237,7 +243,7 @@ fun MainScreen(
                 val done = data.present.size - data.unassigned.size
                 SectionTitle(
                     icon = Icons.Default.Groups,
-                    title = data.mode.label.removeSuffix("編組") + "分組",
+                    title = data.mode.itemTitle,
                     trailing = "已分配 $done / ${data.present.size}",
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -265,7 +271,7 @@ fun MainScreen(
             if (data.tasks.isEmpty()) {
                 item {
                     Text(
-                        "還沒有${data.mode.label.removeSuffix("編組")}項目，到右上角設定新增。",
+                        "還沒有${data.mode.itemTitle}，到右上角設定新增。",
                         modifier = Modifier.padding(horizontal = 20.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -284,6 +290,38 @@ fun MainScreen(
                     modifier = Modifier.animateItem(),
                 )
             }
+
+            // ---------- 衛哨 ----------
+            item(key = "guard-title") {
+                Row(
+                    Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp).animateItem(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Shield, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("衛哨", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${data.guardSlots.count { data.guardOf(it.id).isNotEmpty() }} / ${data.guardSlots.size} 班",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onOpenSettings(ListKind.GUARD) }) {
+                        Icon(Icons.Default.Schedule, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("編輯時段")
+                    }
+                }
+            }
+            item(key = "guard") {
+                GuardCard(
+                    data = data,
+                    onSlot = { picker = PickTarget.Guard(it) },
+                    onAddSlot = { onOpenSettings(ListKind.GUARD) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
         }
     }
 
@@ -291,6 +329,7 @@ fun MainScreen(
 
     picker?.let { target ->
         when (target) {
+            is PickTarget.Guard -> Unit
             is PickTarget.Absence -> {
                 val type = data.absenceTypes.firstOrNull { it.id == target.typeId }
                 if (type == null) picker = null else {
@@ -340,6 +379,28 @@ fun MainScreen(
         }
     }
 
+    (picker as? PickTarget.Guard)?.let { target ->
+        val slot = data.guardSlots.firstOrNull { it.id == target.slotId }
+        if (slot == null) picker = null else {
+            PickerSheet(
+                title = "衛哨 ${slot.name}",
+                groups = listOf("在營人員" to data.present),
+                initial = data.guardOf(slot.id).map { it.id }.toSet(),
+                statusOf = { p ->
+                    data.guardSlotsOf(p.id).filter { it.id != slot.id }.joinToString(" ") { it.name }.ifEmpty { null }
+                        ?: data.assign[p.id]?.let(data::nameOf)
+                },
+                quickLabel = null,
+                quickIds = emptySet(),
+                onDismiss = { picker = null },
+                onConfirm = { sel ->
+                    onUpdate { it.setGuardMembers(slot.id, sel) }
+                    picker = null
+                },
+            )
+        }
+    }
+
     personSheet?.let { id ->
         val person = data.people.firstOrNull { it.id == id }
         if (person == null) personSheet = null else {
@@ -349,6 +410,7 @@ fun MainScreen(
                 onDismiss = { personSheet = null },
                 onAssign = { taskId -> onUpdate { it.markAbsent(id, null).assignOne(id, taskId) }; personSheet = null },
                 onAbsent = { typeId -> onUpdate { it.markAbsent(id, typeId) }; personSheet = null },
+                onToggleGuard = { slotId -> onUpdate { it.markAbsent(id, null).toggleGuard(slotId, id) } },
             )
         }
     }
@@ -410,6 +472,7 @@ private fun Hero(
     onSettings: () -> Unit,
     onClearAbsences: () -> Unit,
     onClearAssign: () -> Unit,
+    onClearGuard: () -> Unit,
 ) {
     val extra = LocalExtra.current
     var menu by remember { mutableStateOf(false) }
@@ -450,6 +513,11 @@ private fun Hero(
                         text = { Text("清除本次${data.mode.label}") },
                         leadingIcon = { Icon(Icons.Default.DeleteSweep, null) },
                         onClick = { menu = false; onClearAssign() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("清除衛哨") },
+                        leadingIcon = { Icon(Icons.Default.Shield, null) },
+                        onClick = { menu = false; onClearGuard() },
                     )
                 }
             }
@@ -569,6 +637,55 @@ private fun GroupCard(
                         members.forEach { p -> NameChip(p.name, chipColor, onChipColor) { onMember(p) } }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GuardCard(data: AppData, onSlot: (String) -> Unit, onAddSlot: () -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = cs.surfaceContainerLowest,
+        shadowElevation = 1.dp,
+    ) {
+        Column {
+            if (data.guardSlots.isEmpty()) {
+                TextButton(onClick = onAddSlot, modifier = Modifier.padding(8.dp)) { Text("還沒有衛哨時段，點這裡新增") }
+            }
+            data.guardSlots.forEachIndexed { i, slot ->
+                val people = data.guardOf(slot.id)
+                Row(
+                    Modifier.fillMaxWidth().clickable { onSlot(slot.id) }.heightIn(min = 52.dp)
+                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        slot.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (people.isEmpty()) cs.outline else cs.secondary,
+                        modifier = Modifier.width(96.dp),
+                    )
+                    if (people.isEmpty()) {
+                        Text("未排", style = MaterialTheme.typography.bodyMedium, color = cs.outlineVariant, modifier = Modifier.weight(1f))
+                    } else {
+                        FlowRow(
+                            Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            people.forEach { p -> NameChip(p.name, cs.secondaryContainer, cs.onSecondaryContainer) { onSlot(slot.id) } }
+                        }
+                    }
+                    IconButton(onClick = { onSlot(slot.id) }) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "選擇${slot.name}衛哨人員", tint = cs.secondary)
+                    }
+                }
+                if (i < data.guardSlots.lastIndex) HorizontalDivider(color = cs.surfaceContainerHigh)
             }
         }
     }

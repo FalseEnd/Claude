@@ -29,7 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,7 +61,9 @@ private fun hint(kind: ListKind) = when (kind) {
     ListKind.PEOPLE -> "全部人員就是「應到」。可以從 LINE 複製整串名字一次貼上。"
     ListKind.ABSENCE -> "休假、公差、病假等，事故的人不算在實到裡。"
     ListKind.DRILL -> "選「操課編組」時可以分派的項目。"
+    ListKind.SHOOT -> "選「射擊編組」時可以分派的波次。"
     ListKind.MAINT -> "選「週保養編組」時可以分派的項目。"
+    ListKind.GUARD -> "衛哨的時段，點一下可以改時間，上下箭頭調順序。"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,7 +98,11 @@ fun SettingsScreen(
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
-                PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = tab,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    edgePadding = 8.dp,
+                ) {
                     ListKind.entries.forEachIndexed { i, k ->
                         Tab(
                             selected = tab == i,
@@ -140,7 +146,7 @@ fun SettingsScreen(
                         Text("還沒有${kind.title}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.outline)
                         if (kind == ListKind.PEOPLE) {
                             TextButton(onClick = {
-                                onUpdate { AppData.sample().copy(dateEpochDay = it.dateEpochDay, mode = it.mode, absenceTypes = it.absenceTypes, drillTasks = it.drillTasks, maintTasks = it.maintTasks) }
+                                onUpdate { d -> d.addNames(ListKind.PEOPLE, AppData.sample().people.joinToString("\n") { it.name }).first }
                             }) { Text("載入 20 人範例名單") }
                         }
                     }
@@ -203,7 +209,7 @@ fun SettingsScreen(
         var text by remember(item.id) { mutableStateOf(item.name) }
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("修改名稱") },
+            title = { Text(if (kind == ListKind.GUARD) "修改時間" else "修改名稱") },
             text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
                 Button(onClick = { onUpdate { it.rename(kind, item.id, text) }; renaming = null }, enabled = text.isNotBlank()) { Text("儲存") }
@@ -227,7 +233,16 @@ private fun AddDialog(kind: ListKind, onDismiss: () -> Unit, onConfirm: (String)
                     onValueChange = { text = it },
                     minLines = 5,
                     maxLines = 10,
-                    placeholder = { Text(if (kind == ListKind.PEOPLE) "王小明\n李大華\n陳志明" else "一行一個") },
+                    placeholder = {
+                        Text(
+                            when (kind) {
+                                ListKind.PEOPLE -> "王小明\n李大華\n陳志明"
+                                ListKind.GUARD -> "0600-0800\n0800-1000"
+                                ListKind.SHOOT -> "第五波\n第六波"
+                                else -> "一行一個"
+                            },
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
