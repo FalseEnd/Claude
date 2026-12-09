@@ -27,7 +27,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -82,6 +88,13 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
     }
 }
 
+private fun tabIcon(ref: ListRef): ImageVector = when (ref) {
+    ListRef.People -> Icons.Outlined.Groups
+    ListRef.Absence -> Icons.Outlined.EventBusy
+    ListRef.Rosters -> Icons.Outlined.Dashboard
+    else -> Icons.Outlined.Shield
+}
+
 private fun placeholder(ref: ListRef) = when (ref) {
     ListRef.People -> "王小明\n李大華\n陳志明"
     ListRef.Rosters -> "夜間演習\n裝備檢查"
@@ -113,7 +126,7 @@ fun SettingsScreen(
     var renaming by remember { mutableStateOf<Item?>(null) }
     var coloring by remember { mutableStateOf<String?>(null) }
     var about by remember { mutableStateOf(false) }
-    val snackbar = remember { SnackbarHostState() }
+    val notice = rememberNoticeState()
     val scope = rememberCoroutineScope()
 
     val subRef = editing?.let(ListRef::parse)?.takeIf {
@@ -138,15 +151,11 @@ fun SettingsScreen(
 
     BackHandler(enabled = subRef != null) { editing = null }
 
-    fun say(message: String, undo: AppData? = null) = scope.launch {
-        snackbar.currentSnackbarData?.dismiss()
-        val r = snackbar.showSnackbar(message, if (undo != null) "復原" else null)
-        if (r == SnackbarResult.ActionPerformed && undo != null) onUpdate { undo }
-    }
+    fun say(message: String, undo: AppData? = null) =
+        notice.show(message, undo?.let { before -> { onUpdate { before } } })
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
                 TopAppBar(
@@ -169,37 +178,45 @@ fun SettingsScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
-                if (subRef == null) {
-                    PrimaryScrollableTabRow(
-                        selectedTabIndex = tab,
-                        containerColor = MaterialTheme.colorScheme.background,
-                        edgePadding = 8.dp,
-                    ) {
-                        ListRef.tabs.forEachIndexed { i, k ->
-                            Tab(
-                                selected = tab == i,
-                                onClick = { tab = i },
-                                text = {
-                                    Text(
-                                        "${k.title} ${data.list(k).size}",
-                                        fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                    )
-                                },
-                            )
-                        }
+            }
+        },
+        // 分頁放在底部，單手好按；進到項目、時段子頁時隱藏
+        bottomBar = {
+            if (subRef == null) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                    ListRef.tabs.forEachIndexed { i, k ->
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            icon = { Icon(tabIcon(k), null) },
+                            label = {
+                                Text(
+                                    "${k.title} ${data.list(k).size}",
+                                    fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                )
+                            },
+                        )
                     }
                 }
             }
         },
         floatingActionButton = {
-            if (!noSlots) ExtendedFloatingActionButton(
-                onClick = { adding = true },
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("新增$unitTitle") },
-                containerColor = LocalExtra.current.ink,
-                contentColor = LocalExtra.current.onInk,
-            )
+            // 提示膠囊放在新增按鈕左邊，有提示時按鈕縮成只有「＋」
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NoticePill(notice, maxWidth = 240.dp)
+                if (!noSlots) {
+                    Spacer(Modifier.width(10.dp))
+                    ExtendedFloatingActionButton(
+                        onClick = { adding = true },
+                        expanded = notice.current == null,
+                        icon = { Icon(Icons.Default.Add, "新增$unitTitle") },
+                        text = { Text("新增$unitTitle") },
+                        containerColor = LocalExtra.current.ink,
+                        contentColor = LocalExtra.current.onInk,
+                    )
+                }
+            }
         },
     ) { pad ->
         LazyColumn(

@@ -12,6 +12,13 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.5.0", "2026-12-09",
+        listOf(
+            "設定頁的分頁（人員、事故、編組、勤務）移到底部，單手好按",
+            "「已刪除」等提示改成小膠囊，不再佔掉一整列；點一下就能復原，幾秒後自動消失",
+        ),
+    ),
+    Release(
         "2.4.0", "2026-12-08",
         listOf(
             "加入版本管理：設定頁右上角 ⓘ 可以看目前版本和每一版更新了什麼",

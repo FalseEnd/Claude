@@ -122,7 +122,7 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
+    val notice = rememberNoticeState()
 
     var picker by remember { mutableStateOf<PickTarget?>(null) }
     var personSheet by remember { mutableStateOf<String?>(null) }
@@ -138,18 +138,10 @@ fun MainScreen(
     fun act(message: String, f: (AppData) -> AppData) {
         val before = data
         onUpdate(f)
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar(message, "復原", withDismissAction = false) == SnackbarResult.ActionPerformed) {
-                onUpdate { before }
-            }
-        }
+        notice.show(message) { onUpdate { before } }
     }
 
-    fun toast(message: String) = scope.launch {
-        snackbar.currentSnackbarData?.dismiss()
-        snackbar.showSnackbar(message)
-    }
+    fun toast(message: String) = notice.show(message)
 
     /** 有人沒分配時先確認，避免漏人。 */
     fun guarded(action: () -> Unit) {
@@ -166,7 +158,8 @@ fun MainScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbar) },
+        // 小提示膠囊：在底部按鈕上方置中，不佔整列
+        snackbarHost = { NoticePill(notice, Modifier.padding(bottom = 8.dp)) },
         bottomBar = {
             if (data.people.isNotEmpty()) {
                 ActionBar(

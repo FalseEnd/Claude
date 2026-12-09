@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 
 private val Light = lightColorScheme(
     primary = Color(0xFF3D5A3B),
+    // 深色提示膠囊上的「復原」
+    inversePrimary = Color(0xFFABC8A1),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE4ECDF),
     onPrimaryContainer = Color(0xFF1C2B1A),
@@ -54,6 +56,7 @@ private val Light = lightColorScheme(
 
 private val Dark = darkColorScheme(
     primary = Color(0xFFABC8A1),
+    inversePrimary = Color(0xFF3D5A3B),
     onPrimary = Color(0xFF15240F),
     primaryContainer = Color(0xFF283827),
     onPrimaryContainer = Color(0xFFDCE9D5),
