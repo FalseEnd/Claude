@@ -12,6 +12,14 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.6.0", "2026-12-09",
+        listOf(
+            "設定頁底部分頁重新設計：選中的分頁有膠囊底色並換成實心圖示",
+            "換分頁時膠囊會滑過去、圖示彈一下，人數變動時數字會上下滑動",
+            "選人時不再加打勾（名字不會被擠寬）：選中的名字反白顯示，有設定底色的人外圈保留自己的顏色",
+        ),
+    ),
+    Release(
         "2.5.0", "2026-12-09",
         listOf(
             "設定頁的分頁（人員、事故、編組、勤務）移到底部，單手好按",

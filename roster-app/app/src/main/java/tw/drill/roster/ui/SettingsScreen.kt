@@ -27,6 +27,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Groups
@@ -42,8 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -88,11 +90,12 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
     }
 }
 
-private fun tabIcon(ref: ListRef): ImageVector = when (ref) {
-    ListRef.People -> Icons.Outlined.Groups
-    ListRef.Absence -> Icons.Outlined.EventBusy
-    ListRef.Rosters -> Icons.Outlined.Dashboard
-    else -> Icons.Outlined.Shield
+/** 分頁圖示：(沒選中的外框圖示, 選中的實心圖示) */
+private fun tabIcons(ref: ListRef): Pair<ImageVector, ImageVector> = when (ref) {
+    ListRef.People -> Icons.Outlined.Groups to Icons.Filled.Groups
+    ListRef.Absence -> Icons.Outlined.EventBusy to Icons.Filled.EventBusy
+    ListRef.Rosters -> Icons.Outlined.Dashboard to Icons.Filled.Dashboard
+    else -> Icons.Outlined.Shield to Icons.Filled.Shield
 }
 
 private fun placeholder(ref: ListRef) = when (ref) {
@@ -183,22 +186,11 @@ fun SettingsScreen(
         // 分頁放在底部，單手好按；進到項目、時段子頁時隱藏
         bottomBar = {
             if (subRef == null) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                    ListRef.tabs.forEachIndexed { i, k ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Icon(tabIcon(k), null) },
-                            label = {
-                                Text(
-                                    "${k.title} ${data.list(k).size}",
-                                    fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                )
-                            },
-                        )
-                    }
-                }
+                BottomTabs(
+                    tabs = ListRef.tabs.map { k -> tabIcons(k).let { (off, on) -> BottomTab(k.title, data.list(k).size, off, on) } },
+                    selected = tab,
+                    onSelect = { tab = it },
+                )
             }
         },
         floatingActionButton = {

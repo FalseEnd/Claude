@@ -1,5 +1,14 @@
 package tw.drill.roster.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -172,27 +181,40 @@ fun PickerSheet(
     }
 }
 
+/**
+ * 選人用的名字膠囊。選中不加打勾（寬度不變）：底色變成深色、字變粗；
+ * 有設定底色的人，選中時外圈保留自己的顏色。顏色切換有動畫，按下時輕輕縮一下。
+ */
 @Composable
 fun SelectChip(person: Item, status: String?, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val extra = LocalExtra.current
-    val name = person.name
+    val own = person.color?.let { personColor(it, cs.surfaceContainerLowest) }
+    val bg by animateColorAsState(if (selected) extra.ink else own ?: cs.surfaceContainerLowest, tween(160), label = "bg")
+    val fg by animateColorAsState(if (selected) extra.onInk else cs.onSurface, tween(160), label = "fg")
+    val ring = when {
+        selected && own != null -> BorderStroke(3.dp, own)
+        !selected && own == null -> BorderStroke(1.dp, cs.outlineVariant)
+        else -> null
+    }
+    val pressed = remember { MutableInteractionSource() }
+    val isPressed by pressed.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (isPressed) 0.94f else 1f, spring(dampingRatio = 0.5f), label = "press")
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) extra.ink else personColor(person.color, cs.surfaceContainerLowest),
-        contentColor = if (selected) extra.onInk else cs.onSurface,
-        border = if (selected || person.color != null) null else BorderStroke(1.dp, cs.outlineVariant),
+        color = bg,
+        contentColor = fg,
+        border = ring,
+        interactionSource = pressed,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.semantics { this.selected = selected },
     ) {
         Row(
-            Modifier.heightIn(min = 40.dp).padding(start = if (selected) 10.dp else 16.dp, end = 16.dp),
+            Modifier.heightIn(min = 40.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (selected) {
-                Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-            }
-            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+            // 粗細不同字寬會變：用同一個字重，選中靠顏色區分
+            Text(person.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             if (status != null) {
                 Spacer(Modifier.width(6.dp))
                 Text(
