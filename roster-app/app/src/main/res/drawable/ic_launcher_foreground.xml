@@ -1,17 +1,28 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- 寫字板 -->
-    <path android:fillColor="#F2EBD3"
-        android:pathData="M36,30h36a4,4 0,0 1,4 4v42a4,4 0,0 1,-4 4h-36a4,4 0,0 1,-4 -4v-42a4,4 0,0 1,4 -4z" />
-    <!-- 夾子 -->
-    <path android:fillColor="#C9A646"
-        android:pathData="M45,25h18a3,3 0,0 1,3 3v5a2,2 0,0 1,-2 2h-20a2,2 0,0 1,-2 -2v-5a3,3 0,0 1,3 -3z" />
-    <!-- 名單 -->
-    <path android:fillColor="#3E4F25" android:pathData="M40,44h6v6h-6z" />
-    <path android:fillColor="#3E4F25" android:pathData="M50,45.5h18v3h-18z" />
-    <path android:fillColor="#3E4F25" android:pathData="M40,56h6v6h-6z" />
-    <path android:fillColor="#3E4F25" android:pathData="M50,57.5h18v3h-18z" />
-    <path android:fillColor="#3E4F25" android:pathData="M40,68h6v6h-6z" />
-    <path android:fillColor="#3E4F25" android:pathData="M50,69.5h12v3h-12z" />
+    <!-- 卡片陰影 -->
+    <path android:fillColor="#14240F" android:fillAlpha="0.22"
+        android:pathData="M40,30h28a12,12 0,0 1,12,12v30a12,12 0,0 1,-12,12h-28a12,12 0,0 1,-12,-12v-30a12,12 0,0 1,12,-12z" />
+    <!-- 名單卡片 -->
+    <path android:fillColor="#F7F6F0"
+        android:pathData="M40,26h28a12,12 0,0 1,12,12v30a12,12 0,0 1,-12,12h-28a12,12 0,0 1,-12,-12v-30a12,12 0,0 1,12,-12z" />
+    <!-- 選中的那一列（跟 App 裡選中的樣子一樣） -->
+    <path android:fillColor="#3D5A3B"
+        android:pathData="M40.0,31h28.0a7.5,7.5 0,0 1,7.5,7.5v0.0a7.5,7.5 0,0 1,-7.5,7.5h-28.0a7.5,7.5 0,0 1,-7.5,-7.5v-0.0a7.5,7.5 0,0 1,7.5,-7.5z" />
+    <!-- 人 -->
+    <path android:fillColor="#F2C14E"
+        android:pathData="M36,38.5a4,4 0,1 0,8,0a4,4 0,1 0,-8,0z" />
+    <!-- 名字 -->
+    <path android:fillColor="#F7F6F0"
+        android:pathData="M48.75,36.75h19.5a1.75,1.75 0,0 1,1.75,1.75v0.0a1.75,1.75 0,0 1,-1.75,1.75h-19.5a1.75,1.75 0,0 1,-1.75,-1.75v-0.0a1.75,1.75 0,0 1,1.75,-1.75z" />
+    <!-- 其他人員 -->
+    <path android:fillColor="#8FAE86"
+        android:pathData="M36,54a4,4 0,1 0,8,0a4,4 0,1 0,-8,0z" />
+    <path android:fillColor="#BCCAB6"
+        android:pathData="M48.75,52.25h19.5a1.75,1.75 0,0 1,1.75,1.75v0.0a1.75,1.75 0,0 1,-1.75,1.75h-19.5a1.75,1.75 0,0 1,-1.75,-1.75v-0.0a1.75,1.75 0,0 1,1.75,-1.75z" />
+    <path android:fillColor="#8FAE86"
+        android:pathData="M36,68a4,4 0,1 0,8,0a4,4 0,1 0,-8,0z" />
+    <path android:fillColor="#BCCAB6"
+        android:pathData="M48.75,66.25h11.5a1.75,1.75 0,0 1,1.75,1.75v0.0a1.75,1.75 0,0 1,-1.75,1.75h-11.5a1.75,1.75 0,0 1,-1.75,-1.75v-0.0a1.75,1.75 0,0 1,1.75,-1.75z" />
 </vector>

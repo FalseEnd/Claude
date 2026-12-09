@@ -12,6 +12,13 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.7.0", "2026-12-09",
+        listOf(
+            "新的 App 圖示：軍綠漸層底加名單卡片，選中的那一列跟 App 裡選中的樣子一樣",
+            "支援 Android 13 以上的主題圖示（桌面圖示跟著桌布配色）",
+        ),
+    ),
+    Release(
         "2.6.0", "2026-12-09",
         listOf(
             "設定頁底部分頁重新設計：選中的分頁有膠囊底色並換成實心圖示",
