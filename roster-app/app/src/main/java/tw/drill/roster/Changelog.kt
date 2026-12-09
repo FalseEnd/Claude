@@ -12,6 +12,15 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.8.0", "2026-12-09",
+        listOf(
+            "App 裡的圖示全部換成圓角風格，線條比較柔和",
+            "事故、編組、衛哨、餐勤標題的圖示放進淡色圓角方塊",
+            "每列右邊的加人按鈕改成小圓形「＋」，按下時有縮放動畫",
+            "右上角的「更多」和「設定」改成圓形外框按鈕，跟底部的預覽、分享按鈕一致",
+        ),
+    ),
+    Release(
         "2.7.0", "2026-12-09",
         listOf(
             "新的 App 圖示：軍綠漸層底加名單卡片，選中的那一列跟 App 裡選中的樣子一樣",

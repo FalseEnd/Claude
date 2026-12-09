@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,21 +20,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.EventBusy
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,10 +92,10 @@ private fun hint(ref: ListRef, data: AppData) = when (ref) {
 
 /** 分頁圖示：(沒選中的外框圖示, 選中的實心圖示) */
 private fun tabIcons(ref: ListRef): Pair<ImageVector, ImageVector> = when (ref) {
-    ListRef.People -> Icons.Outlined.Groups to Icons.Filled.Groups
-    ListRef.Absence -> Icons.Outlined.EventBusy to Icons.Filled.EventBusy
-    ListRef.Rosters -> Icons.Outlined.Dashboard to Icons.Filled.Dashboard
-    else -> Icons.Outlined.Shield to Icons.Filled.Shield
+    ListRef.People -> Icons.Outlined.Groups to Icons.Rounded.Groups
+    ListRef.Absence -> Icons.Outlined.EventBusy to Icons.Rounded.EventBusy
+    ListRef.Rosters -> Icons.Outlined.Dashboard to Icons.Rounded.Dashboard
+    else -> Icons.Outlined.Shield to Icons.Rounded.Shield
 }
 
 private fun placeholder(ref: ListRef) = when (ref) {
@@ -167,13 +167,13 @@ fun SettingsScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = { if (subRef != null) editing = null else onBack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
                         }
                     },
                     actions = {
                         if (subRef == null) {
                             TextButton(onClick = { about = true }) {
-                                Icon(Icons.Outlined.Info, null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Info, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("v${CURRENT_RELEASE.version}")
                             }
@@ -202,7 +202,7 @@ fun SettingsScreen(
                     ExtendedFloatingActionButton(
                         onClick = { adding = true },
                         expanded = notice.current == null,
-                        icon = { Icon(Icons.Default.Add, "新增$unitTitle") },
+                        icon = { Icon(Icons.Rounded.Add, "新增$unitTitle") },
                         text = { Text("新增$unitTitle") },
                         containerColor = LocalExtra.current.ink,
                         contentColor = LocalExtra.current.onInk,
@@ -217,7 +217,7 @@ fun SettingsScreen(
         ) {
             item {
                 Row(Modifier.padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(hint(ref, data), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -349,7 +349,7 @@ fun SettingsScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (item.color == null) {
-                                        Icon(Icons.Outlined.Palette, "設定${item.name}的底色", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Rounded.Palette, "設定${item.name}的底色", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
@@ -370,7 +370,7 @@ fun SettingsScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                         Icon(
-                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                             "編輯${item.name}的" + if (isRoster) "項目" else "時段",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),
@@ -381,10 +381,10 @@ fun SettingsScreen(
                                 Text(item.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                             }
                             IconButton(onClick = { onUpdate { it.move(ref, item.id, -1) } }, enabled = i > 0) {
-                                Icon(Icons.Default.KeyboardArrowUp, "上移")
+                                Icon(Icons.Rounded.KeyboardArrowUp, "上移")
                             }
                             IconButton(onClick = { onUpdate { it.move(ref, item.id, 1) } }, enabled = i < list.lastIndex) {
-                                Icon(Icons.Default.KeyboardArrowDown, "下移")
+                                Icon(Icons.Rounded.KeyboardArrowDown, "下移")
                             }
                             IconButton(
                                 onClick = {
@@ -395,7 +395,7 @@ fun SettingsScreen(
                                 enabled = canDelete,
                             ) {
                                 Icon(
-                                    Icons.Default.DeleteOutline,
+                                    Icons.Rounded.DeleteOutline,
                                     "刪除",
                                     tint = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
                                 )

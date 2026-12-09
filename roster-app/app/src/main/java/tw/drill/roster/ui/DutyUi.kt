@@ -20,14 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,20 +104,14 @@ fun DutyCard(
                         e.others.forEach { n -> OtherChip(n) { onRow(i) } }
                     }
                 }
-                IconButton(onClick = { onRow(i) }) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.PlaylistAdd,
-                        "編輯${duty.name}" + if (duty.isSingle) "" else e.label,
-                        tint = cs.onSurfaceVariant,
-                    )
-                }
+                AddButton("編輯${duty.name}" + if (duty.isSingle) "" else e.label) { onRow(i) }
             }
         }
         if (duty.isSingle) return@GroupedCard
         if (rows.isNotEmpty()) RowDivider()
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onAddRow) {
-                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("新增時段")
             }
@@ -220,7 +214,7 @@ fun DutyRowSheet(
                     item(key = "others") {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             others.toList().forEach { n ->
-                                OtherChip(n, trailing = { Icon(Icons.Default.Close, "移除$n", modifier = Modifier.size(16.dp)) }) {
+                                OtherChip(n, trailing = { Icon(Icons.Rounded.Close, "移除$n", modifier = Modifier.size(16.dp)) }) {
                                     others.remove(n)
                                 }
                             }
@@ -233,9 +227,9 @@ fun DutyRowSheet(
                             value = query,
                             onValueChange = { query = it },
                             placeholder = { Text("搜尋名字") },
-                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
                             trailingIcon = {
-                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "清除搜尋") }
+                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清除搜尋") }
                             },
                             singleLine = true,
                             shape = CircleShape,
@@ -265,7 +259,7 @@ fun DutyRowSheet(
                         modifier = Modifier.height(52.dp),
                         border = BorderStroke(1.dp, cs.outlineVariant),
                     ) {
-                        Icon(Icons.Default.DeleteOutline, "刪除這個時段", tint = cs.error)
+                        Icon(Icons.Rounded.DeleteOutline, "刪除這個時段", tint = cs.error)
                     }
                 } else {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(52.dp)) { Text("取消") }
@@ -276,7 +270,7 @@ fun DutyRowSheet(
                     modifier = Modifier.weight(2f).height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = extra.ink, contentColor = extra.onInk),
                 ) {
-                    Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (entry == null) "新增" else "確定", fontWeight = FontWeight.SemiBold)
                 }
@@ -354,7 +348,7 @@ fun PasteDutySheet(
                                 ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                                 ?.let { text = it }
                         }) {
-                            Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("從剪貼簿貼上")
                         }
@@ -447,7 +441,7 @@ private fun Note(text: String) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(12.dp)) {
-            Icon(Icons.Default.WarningAmber, null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.WarningAmber, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(text, style = MaterialTheme.typography.bodySmall)
         }

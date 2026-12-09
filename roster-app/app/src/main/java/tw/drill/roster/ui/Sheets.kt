@@ -36,12 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -120,9 +120,9 @@ fun PickerSheet(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("搜尋名字") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = {
-                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "清除搜尋") }
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清除搜尋") }
                     },
                     singleLine = true,
                     shape = CircleShape,
@@ -172,7 +172,7 @@ fun PickerSheet(
                     modifier = Modifier.weight(2f).height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LocalExtra.current.ink, contentColor = LocalExtra.current.onInk),
                 ) {
-                    Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("確定（${selected.size} 人）", fontWeight = FontWeight.SemiBold)
                 }
@@ -376,8 +376,8 @@ fun ColorRow(selected: String?, onPick: (String?) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    isSel -> Icon(Icons.Default.Check, "已選", tint = cs.onSurface, modifier = Modifier.size(18.dp))
-                    key == null -> Icon(Icons.Default.Close, "不設定底色", tint = cs.outline, modifier = Modifier.size(16.dp))
+                    isSel -> Icon(Icons.Rounded.Check, "已選", tint = cs.onSurface, modifier = Modifier.size(18.dp))
+                    key == null -> Icon(Icons.Rounded.Close, "不設定底色", tint = cs.outline, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -435,7 +435,7 @@ fun PreviewSheet(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.WarningAmber, null, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.WarningAmber, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("還有 $unassigned 人沒有任務", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -492,12 +492,12 @@ fun PreviewSheet(
                     modifier = Modifier.weight(1f).height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LocalExtra.current.ink, contentColor = LocalExtra.current.onInk),
                 ) {
-                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("複製文字", fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f).height(52.dp)) {
-                    Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("分享到 LINE 等")
                 }

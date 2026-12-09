@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -103,7 +103,7 @@ fun NoticePill(state: NoticeState, modifier: Modifier = Modifier, maxWidth: Dp =
                 )
                 if (undo != null) {
                     Spacer(Modifier.width(10.dp))
-                    Icon(Icons.AutoMirrored.Filled.Undo, null, tint = MaterialTheme.colorScheme.inversePrimary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Undo, null, tint = MaterialTheme.colorScheme.inversePrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         "復原",

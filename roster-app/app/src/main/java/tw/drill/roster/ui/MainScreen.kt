@@ -1,5 +1,11 @@
 package tw.drill.roster.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,22 +40,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.EventBusy
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Restaurant
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -197,7 +203,7 @@ fun MainScreen(
 
             // ---------- 事故 ----------
             item(key = "absence-title") {
-                SectionHeader(Icons.Outlined.EventBusy, "事故", "${data.absentCount} 人", MaterialTheme.colorScheme.tertiary)
+                SectionHeader(Icons.Rounded.EventBusy, "事故", "${data.absentCount} 人", MaterialTheme.colorScheme.tertiary)
             }
             val activeTypes = data.absenceTypes.filter { data.absentOf(it.id).isNotEmpty() }
             val dutyAbsences = data.dutyAbsences
@@ -251,7 +257,7 @@ fun MainScreen(
             item(key = "task-title") {
                 val done = data.present.size - data.unassigned.size
                 SectionHeader(
-                    icon = Icons.Outlined.Groups,
+                    icon = Icons.Rounded.Groups,
                     title = data.title,
                     meta = if (data.tasks.isEmpty()) "" else "$done / ${data.present.size}",
                     tint = MaterialTheme.colorScheme.primary,
@@ -329,9 +335,9 @@ fun MainScreen(
                     val rows = data.dutyRows(d.id)
                     SectionHeader(
                         icon = when (d.id) {
-                            GUARD_ID -> Icons.Outlined.Shield
-                            MEAL_ID -> Icons.Outlined.Restaurant
-                            else -> Icons.Outlined.TaskAlt
+                            GUARD_ID -> Icons.Rounded.Shield
+                            MEAL_ID -> Icons.Rounded.Restaurant
+                            else -> Icons.Rounded.TaskAlt
                         },
                         title = d.name,
                         meta = when {
@@ -567,34 +573,36 @@ private fun Header(
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "更多") }
+                RoundIconButton(Icons.Rounded.MoreHoriz, "更多") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (data.tasks.isNotEmpty()) {
                         DropdownMenuItem(
                             text = { Text(if (data.split) "${data.title}改成不分上下午" else "${data.title}改成分上下午") },
-                            leadingIcon = { Icon(Icons.Outlined.Schedule, null) },
+                            leadingIcon = { Icon(Icons.Rounded.Schedule, null) },
                             onClick = { menu = false; onToggleSplit() },
                         )
                         HorizontalDivider()
                     }
                     DropdownMenuItem(
                         text = { Text("清除所有事故") },
-                        leadingIcon = { Icon(Icons.Outlined.EventBusy, null) },
+                        leadingIcon = { Icon(Icons.Rounded.EventBusy, null) },
                         onClick = { menu = false; onClearAbsences() },
                     )
                     DropdownMenuItem(
                         text = { Text("清除${data.title}" + if (data.isPm) "下午" else if (data.split) "上午" else "") },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
                         onClick = { menu = false; onClearAssign() },
                     )
                     DropdownMenuItem(
                         text = { Text("清除今天的勤務") },
-                        leadingIcon = { Icon(Icons.Outlined.Shield, null) },
+                        leadingIcon = { Icon(Icons.Rounded.Shield, null) },
                         onClick = { menu = false; onClearDuties() },
                     )
                 }
             }
-            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "名單設定") }
+            Spacer(Modifier.width(8.dp))
+            RoundIconButton(Icons.Rounded.Settings, "名單設定", onClick = onSettings)
+            Spacer(Modifier.width(12.dp))
         }
 
         Spacer(Modifier.height(12.dp))
@@ -643,7 +651,7 @@ private fun RosterTabs(rosters: List<Roster>, currentId: String?, onSelect: (Str
                 contentColor = cs.onSurfaceVariant,
                 border = BorderStroke(1.dp, cs.outlineVariant),
             ) {
-                Icon(Icons.Default.Add, "新增編組", modifier = Modifier.padding(9.dp).size(20.dp))
+                Icon(Icons.Rounded.Add, "新增編組", modifier = Modifier.padding(9.dp).size(20.dp))
             }
         }
     }
@@ -694,8 +702,8 @@ private fun SectionHeader(
         Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp, top = 28.dp, bottom = 10.dp).heightIn(min = 40.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
+        IconBadge(icon, tint)
+        Spacer(Modifier.width(10.dp))
         Text(title, style = MaterialTheme.typography.titleLarge)
         if (meta.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
@@ -745,9 +753,7 @@ private fun GroupRow(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onAdd) {
-                Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "選擇$title 人員", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            AddButton("選擇$title 人員", onClick = onAdd)
         }
         if (members.isEmpty()) {
             if (emptyHint.isNotEmpty()) {
@@ -793,7 +799,7 @@ private fun AddPill(label: String, onClick: () -> Unit) {
         border = BorderStroke(1.dp, cs.outlineVariant),
     ) {
         Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
@@ -835,7 +841,7 @@ private fun HalfSwitch(pm: Boolean, amLeft: Int, pmLeft: Int, onPm: (Boolean) ->
                 )
                 Spacer(Modifier.width(6.dp))
                 if (left == 0) {
-                    Icon(Icons.Default.Check, "排好了", tint = extra.ok, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Check, "排好了", tint = extra.ok, modifier = Modifier.size(16.dp))
                 } else {
                     Text("缺 $left", style = MaterialTheme.typography.labelMedium, color = cs.tertiary)
                 }
@@ -856,7 +862,7 @@ private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit
             modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.Check, null, tint = extra.ok, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Check, null, tint = extra.ok, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 "在營 ${data.present.size} 人都排好了",
@@ -881,7 +887,7 @@ private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit
             Text("${left.size}", style = MaterialTheme.typography.labelLarge, color = cs.tertiary, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onAuto) {
-                Icon(Icons.Outlined.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("平均分配")
             }
@@ -912,7 +918,7 @@ private fun EmptyRoster(onSettings: () -> Unit, onSample: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Outlined.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+        Icon(Icons.Rounded.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
         Spacer(Modifier.height(16.dp))
         Text("先建立人員名單", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
@@ -947,18 +953,18 @@ private fun ActionBar(onPreview: () -> Unit, onCopy: () -> Unit, onShare: () -> 
                     onClick = onPreview,
                     modifier = Modifier.size(52.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) { Icon(Icons.Outlined.Visibility, "預覽") }
+                ) { Icon(Icons.Rounded.Visibility, "預覽") }
                 OutlinedIconButton(
                     onClick = onShare,
                     modifier = Modifier.size(52.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) { Icon(Icons.Outlined.Share, "分享") }
+                ) { Icon(Icons.Rounded.Share, "分享") }
                 Button(
                     onClick = onCopy,
                     modifier = Modifier.weight(1f).height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = extra.ink, contentColor = extra.onInk),
                 ) {
-                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("複製文字", fontWeight = FontWeight.SemiBold)
                 }
@@ -972,7 +978,7 @@ private fun AutoDialog(data: AppData, onDismiss: () -> Unit, onConfirm: (List<St
     val chosen = remember { mutableStateListOf<String>().apply { addAll(data.tasks.map { it.id }) } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.AutoAwesome, null) },
+        icon = { Icon(Icons.Rounded.AutoAwesome, null) },
         title = { Text("平均分配 ${data.unassigned.size} 人") },
         text = {
             Column {
@@ -1012,4 +1018,56 @@ fun shareText(context: Context, text: String) {
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(send, "分享編組").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+// ---------- 圖示元件 ----------
+
+/** 區塊標題的圖示：淡色圓角方塊裡放圖示。 */
+@Composable
+fun IconBadge(icon: ImageVector, tint: Color, size: Dp = 32.dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.56f))
+    }
+}
+
+/** 加人按鈕：小圓形「＋」，按下時縮一下。 */
+@Composable
+fun AddButton(description: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, spring(dampingRatio = 0.5f), label = "add")
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = cs.surfaceContainerHigh,
+            contentColor = cs.onSurface,
+            interactionSource = source,
+            modifier = Modifier.size(32.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Add, description, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+/** 頂部的圓形外框圖示按鈕（跟底部預覽、分享按鈕同樣式）。 */
+@Composable
+fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = cs.surfaceContainerLowest,
+        contentColor = cs.onSurface,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = Modifier.size(44.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, description, modifier = Modifier.size(22.dp)) }
+    }
 }
