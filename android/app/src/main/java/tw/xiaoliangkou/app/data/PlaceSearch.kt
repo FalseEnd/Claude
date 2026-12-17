@@ -243,10 +243,13 @@ class PlaceSearch(
         }
 
         // 郵遞區號、國名、縣市、鄉鎮市區、路／街（含段）、巷、弄、號；後面的樓層之類的忽略
-        private val TW_ADDRESS = Regex(
-            "^(?:\\d{3,6})?(?:(?:臺灣|台灣)(?=\\p{IsHan}{2}[縣市]))?(\\p{IsHan}{2}[縣市])?(\\p{IsHan}{1,3}?[區鄉鎮市])?" +
-                "(\\p{IsHan}+?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?)?(\\d+巷)?(\\d+弄)?(?:(\\d+(?:之\\d+)?)號)?.*$",
-        )
+        // Android 8 的 ICU 不接受 IsHan。用兩端都支援的 sc=Han，並在首次查地址時才編譯。
+        private val TW_ADDRESS by lazy {
+            Regex(
+                "^(?:\\d{3,6})?(?:(?:臺灣|台灣)(?=\\p{sc=Han}{2}[縣市]))?(\\p{sc=Han}{2}[縣市])?(\\p{sc=Han}{1,3}?[區鄉鎮市])?" +
+                    "(\\p{sc=Han}+?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?)?(\\d+巷)?(\\d+弄)?(?:(\\d+(?:之\\d+)?)號)?.*$",
+            )
+        }
 
         /** 同名又很近的（同一棟樓的不同資料）只留一個 */
         fun dedupe(hits: List<PlaceHit>): List<PlaceHit> = hits.fold(mutableListOf<PlaceHit>()) { kept, h ->

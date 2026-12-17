@@ -18,7 +18,7 @@ android {
         applicationId = "tw.xiaoliangkou.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
+        versionCode = 31
         versionName = "0.6.0"
     }
 

@@ -156,6 +156,12 @@ class PlaceSearchTest {
         assertEquals(listOf("鼎泰豐 信義店" to QueryKind.AS_TYPED), variants("鼎泰豐 信義店"))
     }
 
+    @Test fun acceptsTaiwanPrefixAndRareHanCharacters() {
+        fun rewritten(q: String) = PlaceSearch.nominatimQueries(q)[1].query
+        assertEquals("45, 市府路, 信義區, 台北市", rewritten("110臺灣台北市信義區市府路45號3樓"))
+        assertEquals("5, 𠮷祥路, 板橋區, 新北市", rewritten("新北市板橋區𠮷祥路5號"))
+    }
+
     @Test fun tidiesPhoneAddresses() {
         assertEquals("台北市信義區市府路45號", PlaceSearch.tidyAddress("110台灣台北市信義區市府路45號"))
         assertEquals("臺北市信義區市府路45號", PlaceSearch.tidyAddress("臺灣110臺北市信義區市府路45號"))
