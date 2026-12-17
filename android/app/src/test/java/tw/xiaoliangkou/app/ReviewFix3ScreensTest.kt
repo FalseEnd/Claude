@@ -373,7 +373,7 @@ class ReviewFix3ScreensTest {
 
     /** 資料庫還沒更新：不能新增備忘錄（跟日曆、備註一樣） */
     @Test fun cannotAddMemosOnAnOldDatabase() {
-        compose.setContent { XlkTheme { MemosScreen(demo.state.value.copy(memos = emptyList(), schemaOutdated = true), vm, {}) {} } }
+        compose.setContent { XlkTheme { MemosScreen(demo.state.collectAsState().value.copy(memos = emptyList(), schemaOutdated = true), vm, {}) {} } }
         compose.onNodeWithText("新增備忘錄").assertIsNotEnabled()
         compose.onNodeWithText("新增第一則備忘錄").assertIsNotEnabled()
         // 備忘錄還不能用：先不用提要加小工具
@@ -384,7 +384,7 @@ class ReviewFix3ScreensTest {
     @Test fun offersToAddTheMemoWidget() {
         compose.setContent {
             XlkTheme {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { MemosScreen(demo.state.value, vm, {}) {} }
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { MemosScreen(demo.state.collectAsState().value, vm, {}) {} }
             }
         }
         compose.mainClock.advanceTimeBy(2500)
@@ -413,7 +413,7 @@ class ReviewFix3ScreensTest {
     @Test fun noOfferWhenTheWidgetIsPlaced() {
         shadowOf(AppWidgetManager.getInstance(app)).bindAppWidgetId(42, ComponentName(app, MemoWidget::class.java))
         assertTrue(MemoWidget.isPlaced(app))
-        compose.setContent { XlkTheme { MemosScreen(demo.state.value, vm, {}) {} } }
+        compose.setContent { XlkTheme { MemosScreen(demo.state.collectAsState().value, vm, {}) {} } }
         compose.waitForIdle()
         assertFalse(has("把備忘錄小工具加到桌面"))
     }

@@ -637,6 +637,7 @@ class LargeTextScreensTest {
     @Config(qualifiers = TALL)
     @Test fun mapSearch() {
         show { MapScreen(s, vm, {}) { _, _ -> hits } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("台北101")
         field.performImeAction()
@@ -651,6 +652,7 @@ class LargeTextScreensTest {
     @Config(qualifiers = TALL)
     @Test fun mapSearchEmpty() {
         show { MapScreen(s, vm, {}) { _, _ -> emptyList() } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("asdfghjkl")
         field.performImeAction()

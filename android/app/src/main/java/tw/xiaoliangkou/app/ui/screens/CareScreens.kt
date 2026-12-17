@@ -1,10 +1,10 @@
 package tw.xiaoliangkou.app.ui.screens
 
-import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,13 +15,20 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
@@ -31,21 +38,28 @@ import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import tw.xiaoliangkou.app.core.Catalog
@@ -67,6 +81,7 @@ import tw.xiaoliangkou.app.ui.components.CuteField
 import tw.xiaoliangkou.app.ui.components.CycleRing
 import tw.xiaoliangkou.app.ui.components.EmptyState
 import tw.xiaoliangkou.app.ui.components.GiphyPickerDialog
+import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import tw.xiaoliangkou.app.ui.components.Note
 import tw.xiaoliangkou.app.ui.components.ScreenHeader
 import tw.xiaoliangkou.app.ui.components.SectionTitle
@@ -78,47 +93,46 @@ import tw.xiaoliangkou.app.ui.components.TidyText
 import tw.xiaoliangkou.app.ui.components.ToggleRow
 import tw.xiaoliangkou.app.ui.components.Wiggle
 import tw.xiaoliangkou.app.ui.components.bouncyClick
+import tw.xiaoliangkou.app.ui.components.homeCatPortrait
 import tw.xiaoliangkou.app.ui.components.stickersUpgradeHint
 import tw.xiaoliangkou.app.ui.theme.Cute
-import java.time.LocalDate
 
 // ---------------------------------------------------------------- 心情
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MoodScreen(s: AppState, vm: AppViewModel, giphy: GiphySearcher = vm.container.giphy, back: () -> Unit) {
     val current = Derived.moodToday(s, s.myId)
-    var pick by remember { mutableStateOf(current?.mood) }
-    var note by remember { mutableStateOf(current?.note ?: "") }
-    var sticker by remember { mutableStateOf(current?.sticker?.takeIf(Giphy::isValidId)) }
     val today = LocalDate.now()
+    var pick by rememberSaveable(s.myId, today) { mutableStateOf(current?.mood) }
+    var note by rememberSaveable(s.myId, today) { mutableStateOf(current?.note.orEmpty()) }
+    var sticker by rememberSaveable(s.myId, today) { mutableStateOf(current?.sticker?.takeIf(Giphy::isValidId)) }
     val days = (6 downTo 0).map { today.minusDays(it.toLong()) }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { ScreenHeader("心情", onBack = back) }
-        item {
-            CuteCard {
-                Text("你現在覺得…", style = MaterialTheme.typography.titleLarge)
-                GroupedChoices(Catalog.moodGroups, { s.canPick(it.since) || it.key == pick }) { m, modifier ->
-                    MoodBubble(m.emoji, m.label, pick == m.key, modifier) { pick = m.key }
-                }
-                if (Catalog.moods.any { !s.canPick(it.since) }) MoreChoicesHint(s, "心情")
-                // 沒有分享心情時對方看不到，貼圖也一樣
-                val hint = if (s.mySharing?.shareMood == true) STICKER_HINT else "選填（目前沒有分享心情，對方看不到）"
-                StickerChoice(s, vm, sticker, Catalog.mood(pick)?.let { it.label to it.giphyQuery }, giphy, hint) { sticker = it }
-                CuteField(note, { note = it.take(100) }, "想多說一點（選填）", placeholder = "例如：今天被誇獎了")
-                CuteButton("更新心情", Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Send, enabled = pick != null && !vm.busy) {
-                    val m = pick ?: return@CuteButton
-                    vm.act(if (s.mySharing?.shareMood == true) "已更新，${s.partnerName} 收到通知了" else "已更新（沒有分享給對方）", hearts = Catalog.mood(m)?.valence ?: 0 > 0, onDone = back) {
-                        it.postMood(m, note.trim(), sticker.takeIf { s.stickersReady })
-                    }
-                }
-                TidyText(
-                    if (s.mySharing?.shareMood == true) "${s.partnerName} 會收到通知。心情不好時，對方會看到「要不要安撫一下」。" else "你目前沒有分享心情，${s.partnerName} 看不到。",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val selected = Catalog.mood(pick)
+    val sharing = s.mySharing?.shareMood == true
+    val scope = rememberCoroutineScope()
+    val details = remember { BringIntoViewRequester() }
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ScreenHeader("心情", onBack = back) {
+            TextButton({ scope.launch { details.bringIntoView() } }) {
+                Text(if (note.isNotBlank() || sticker != null) "編輯留言和貼圖" else "留言和貼圖")
             }
         }
-        item {
+        Column(Modifier.weight(1f).widthIn(max = 604.dp).fillMaxWidth().verticalScroll(scroll)
+            .padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            CuteCard(padding = PaddingValues(12.dp)) {
+                MoodPortraitPicker(selected, { s.canPick(it.since) || it.key == pick }) { pick = it.key }
+                if (Catalog.moods.any { !s.canPick(it.since) }) MoreChoicesHint(s, "心情")
+            }
+            CuteCard(Modifier.bringIntoViewRequester(details)) {
+                CuteField(note, { note = it.take(100) }, "想多說一點（選填）", placeholder = "例如今天被誇獎了")
+                val hint = if (sharing) STICKER_HINT else "選填（目前沒有分享心情，對方看不到）"
+                StickerChoice(s, vm, sticker, selected?.let { it.label to it.giphyQuery }, giphy, hint) { sticker = it }
+                if (sharing && (selected?.valence ?: 0) < 0) {
+                    TidyText("${s.partnerName} 也會看到「要不要安撫一下」。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             CuteCard {
                 Text("這 7 天", style = MaterialTheme.typography.titleMedium)
                 Row {
@@ -135,12 +149,20 @@ fun MoodScreen(s: AppState, vm: AppViewModel, giphy: GiphySearcher = vm.containe
                             val m = if (id == s.partner?.id && s.partnerSharing?.shareMood != true) null else Derived.moodOn(s, id, d)
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 val mood = Catalog.mood(m?.mood)
-                                if (mood != null) IllustratedIcon(mood.emoji, Modifier.size(28.dp), mood.label)
+                                if (mood != null) Image(
+                                    painterResource(homeCatPortrait(mood.key, partner = id != s.myId)), mood.label, Modifier.size(30.dp))
                                 else Text("·", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.outline)
                             }
                         }
                     }
                 }
+            }
+        }
+        MoodFooter(selected, if (sharing) "會通知 ${s.partnerName}" else "只有自己看得到", !vm.busy) {
+            val m = selected ?: return@MoodFooter
+            vm.act(if (sharing) "已更新，${s.partnerName} 收到通知了" else "已更新（沒有分享給對方）",
+                hearts = m.valence > 0, onDone = { if (scope.isActive) back() }) {
+                it.postMood(m.key, note.trim(), sticker.takeIf { s.stickersReady })
             }
         }
     }

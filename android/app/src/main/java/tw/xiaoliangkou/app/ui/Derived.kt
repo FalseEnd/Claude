@@ -42,7 +42,9 @@ object Derived {
 
     /** 對方在哪：標點名稱 > 移動方式 */
     fun partnerWhere(s: AppState): String {
-        val loc = s.partnerStatus.location ?: return "還沒有位置資料"
+        val loc = s.sharedLocation ?: return "還沒有位置資料"
+        if (!loc.point.recent()) return "上次定位 " + Fmt.rel(loc.point.recordedAt)
+        if ((loc.point.accuracyM ?: 0.0) > 300.0) return "概略位置"
         val inside = s.partnerInside
         if (inside.isNotEmpty()) return "在 " + inside.joinToString("、") { it.name }
         return when (loc.activity) {
@@ -59,9 +61,11 @@ object Derived {
         if (s.partnerNearby) "就在你身邊" else distanceToPartner(s)?.let { "$prefix ${Fmt.distance(it)}" }
 
     fun distanceToPartner(s: AppState): Double? {
-        val me = s.myLocation ?: return null
-        val p = s.partnerStatus.location ?: return null
-        return Geo.distance(me.lat, me.lng, p.lat, p.lng)
+        val me = s.currentPosition ?: return null
+        val p = s.partnerPosition ?: return null
+        val distance = Geo.distance(me.lat, me.lng, p.lat, p.lng)
+        // 兩個誤差圈重疊時，沒有足夠資訊推算相距幾公尺。
+        return distance.takeIf { it >= (me.accuracyM ?: 0.0) + (p.accuracyM ?: 0.0) }
     }
 
     fun prediction(s: AppState): Cycle.Prediction? =
@@ -75,7 +79,7 @@ object Derived {
         s.events.filter { it.status != "declined" && it.status != "cancelled" && !it.localDate.isBefore(today) }.forEach { e ->
             val waiting = e.status == "proposed"
             val title = e.title + if (waiting) (if (e.createdBy == s.myId) "（等對方回覆）" else "（等你回覆）") else ""
-            out += Upcoming("📅", title, "${Fmt.dayLabel(e.localDate)} ${Fmt.time(e.start)}" + (e.locationText?.let { " · $it" } ?: ""), Dates.between(today, e.localDate), "calendar", e.localDate)
+            out += Upcoming("📅", title, "${Fmt.dayLabel(e.localDate)} ${Fmt.time(e.start)}" + (s.eventLocation(e)?.let { " · $it" } ?: ""), Dates.between(today, e.localDate), "calendar", e.localDate)
         }
         s.anniversaries.forEach { a ->
             val d = Fmt.parseDate(a.date) ?: return@forEach
@@ -99,6 +103,16 @@ object Derived {
     fun recent(list: List<Expense>, days: Long = 30): List<Expense> {
         val since = Instant.now().minusSeconds(days * 86400)
         return list.filter { it.time.isAfter(since) }
+    }
+
+    /** 篩選、統計和猜金額的提示都只讀取已開放的項目。 */
+    fun visiblePartnerExpenses(s: AppState): List<Expense> {
+        if (!s.canSeePartnerExpenses) return emptyList()
+        val hidden = s.partnerSharing?.hiddenCategories.orEmpty()
+        return s.partnerExpenses.filter {
+            (it.userId == null || it.userId == s.partner?.id) && it.category !in hidden &&
+                (it.visibility == "shared" || (it.visibility == "surprise" && !surpriseHidden(it)))
+        }
     }
 
     fun surpriseHidden(e: Expense) = e.visibility == "surprise" && (Fmt.parseDate(e.revealOn)?.isAfter(LocalDate.now()) ?: true)

@@ -1,37 +1,41 @@
 package tw.xiaoliangkou.app.ui.screens
 
-import tw.xiaoliangkou.app.ui.components.IllustratedIcon
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -39,27 +43,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import tw.xiaoliangkou.app.core.Pet
 import tw.xiaoliangkou.app.core.Pet.Species
+import tw.xiaoliangkou.app.data.AppException
 import tw.xiaoliangkou.app.data.AppState
 import tw.xiaoliangkou.app.data.PetDto
 import tw.xiaoliangkou.app.data.PetEvent
@@ -68,21 +76,17 @@ import tw.xiaoliangkou.app.data.PetResult
 import tw.xiaoliangkou.app.ui.AppViewModel
 import tw.xiaoliangkou.app.ui.Fmt
 import tw.xiaoliangkou.app.ui.components.ButtonRow
+import tw.xiaoliangkou.app.ui.components.CareIllustration
 import tw.xiaoliangkou.app.ui.components.CatFace
 import tw.xiaoliangkou.app.ui.components.Confetti
-import tw.xiaoliangkou.app.ui.components.CuteButton
 import tw.xiaoliangkou.app.ui.components.CuteCard
-import tw.xiaoliangkou.app.ui.components.CuteField
-import tw.xiaoliangkou.app.ui.components.EmojiBubble
 import tw.xiaoliangkou.app.ui.components.EmptyState
 import tw.xiaoliangkou.app.ui.components.HeartBurstOverlay
+import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import tw.xiaoliangkou.app.ui.components.LoadingDots
 import tw.xiaoliangkou.app.ui.components.Note
-import tw.xiaoliangkou.app.ui.components.MOTION_MS
 import tw.xiaoliangkou.app.ui.components.PetCat
 import tw.xiaoliangkou.app.ui.components.PetDog
-import tw.xiaoliangkou.app.ui.components.ChoiceChip
-import tw.xiaoliangkou.app.ui.components.ToggleRow
 import tw.xiaoliangkou.app.ui.components.Pill
 import tw.xiaoliangkou.app.ui.components.ScreenHeader
 import tw.xiaoliangkou.app.ui.components.SectionTitle
@@ -90,11 +94,8 @@ import tw.xiaoliangkou.app.ui.components.SoftButton
 import tw.xiaoliangkou.app.ui.components.TidyText
 import tw.xiaoliangkou.app.ui.components.bouncyClick
 import tw.xiaoliangkou.app.ui.components.catFace
-import tw.xiaoliangkou.app.ui.components.catFaceFor
 import tw.xiaoliangkou.app.ui.components.rememberHeartBurst
 import tw.xiaoliangkou.app.ui.theme.Cute
-import java.time.Instant
-import java.time.temporal.ChronoUnit
 
 /** 現在幾點（測試換成固定的時間，才拍得到白天和晚上的房間） */
 val LocalPetClock = staticCompositionLocalOf<() -> Instant> { { Instant.now() } }
@@ -123,7 +124,7 @@ internal fun PetFigure(
     species: Species, coat: String, coat2: String?, stage: Int, face: CatFace, modifier: Modifier = Modifier, prop: String? = null,
     bounce: Int = 0, animated: Boolean = true, autonomous: Boolean = false, onActionFinished: (Int) -> Unit = {},
 ) {
-    if (species == Species.DOG) PetDog(coat, coat2, stage, face, modifier, prop, bounce, animated, autonomous)
+    if (species == Species.DOG) PetDog(coat, coat2, stage, face, modifier, prop, bounce, animated, autonomous, onActionFinished)
     else PetCat(coat, stage, face, modifier, prop, bounce, animated, autonomous, onActionFinished)
 }
 
@@ -150,12 +151,14 @@ internal fun petReaction(action: String, item: String?, r: PetResult, species: S
     else -> Pet.purrsOf(species).random().removeSuffix(" 💕")
 }
 
-/** 這次照顧得到的成長值（沒有就是 null，不用跳提示） */
-internal fun petGain(r: PetResult): String? = listOfNotNull(
-    "+${r.xp} 成長值".takeIf { r.xp > 0 },
-    "今天的任務都完成了".takeIf { r.bonus },
-    "連續照顧滿 ${Pet.STREAK_EVERY} 天的倍數".takeIf { r.streakBonus },
-).joinToString("，").ifEmpty { null }
+internal data class CareFeedback(val message: String, val gain: String? = null, val sequence: Int? = null)
+
+internal fun petGain(r: PetResult): String? = when {
+    r.bonus -> "任務完成 +${r.xp}"
+    r.streakBonus -> "連續照顧 +${r.xp}"
+    r.xp > 0 -> "+${r.xp} 成長值"
+    else -> null
+}
 
 /** 照顧紀錄的一行字 */
 internal fun petEventText(e: PetEvent, who: String, petName: String, species: Species = Species.CAT): String = when (e.action) {
@@ -199,6 +202,9 @@ private fun who(s: AppState, userId: String?) = when (userId) {
     s.myId -> s.me?.displayName ?: "我"
     else -> s.partnerName
 }
+
+internal fun AppState.petRoute(): String =
+    if (dogsReady && pet?.pet == null && dog?.pet != null) "pet/dog" else "pet"
 
 // ================================================================ 首頁的寵物
 
@@ -252,168 +258,255 @@ private fun HomeOnePet(bundle: PetResponse, vm: AppViewModel, open: (String) -> 
     val sp = pet.kind
     val route = if (sp == Species.DOG) "pet/dog" else "pet"
     val now = rememberNow()
-    val st = petState(pet, now)
-    val mood = Pet.mood(st, now)
-    val stage = st.stage
+    val state = petState(pet, now)
     var bounce by remember { mutableIntStateOf(0) }
     var petting by remember { mutableStateOf(false) }
-    LaunchedEffect(sp, bounce) {
-        if (sp == Species.DOG && petting) {
-            delay(MOTION_MS.toLong())
-            petting = false
-        }
-    }
     val hearts = rememberHeartBurst()
-    CuteCard(onClick = { open(route) }) {
+    val today = bundle.today
+    val hungry = today.feeds == 0 || state.fullness < 40
+    CuteCard(padding = PaddingValues(12.dp), onClick = { open(route) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
-                Modifier.size(104.dp).clip(RoundedCornerShape(24.dp)).background(Cute.colors.butter.copy(alpha = 0.25f))
-                    .clickable(remember { MutableInteractionSource() }, null) {
-                        petting = true
-                        bounce++
-                        hearts.burst(0.5f, 0.5f, 8)
-                        vm.act { it.petAction("pet", null, sp) }
+                Modifier.size(96.dp).clip(RoundedCornerShape(20.dp))
+                    .clickable(remember { MutableInteractionSource() }, null, enabled = !vm.busy, role = Role.Button) {
+                        if (!vm.busy) {
+                            petting = true
+                            bounce++
+                            hearts.burst(.5f, .5f, 6)
+                            vm.act { it.petAction("pet", null, sp) }
+                        }
                     }
                     .semantics { contentDescription = "摸摸${pet.name}" },
             ) {
-                PetFigure(sp, pet.coat, pet.coat2, stageIndex(st.xp), if (petting) CatFace.PURRING else catFace(mood), Modifier.fillMaxSize().padding(6.dp),
+                RoomBackdrop(now)
+                PetFigure(sp, pet.coat, pet.coat2, stageIndex(state.xp),
+                    if (petting) CatFace.PURRING else catFace(Pet.mood(state, now)),
+                    Modifier.fillMaxSize().padding(top = 2.dp, bottom = 6.dp),
                     prop = if (petting) "pet" else null, bounce = bounce, autonomous = true,
                     onActionFinished = { if (it == bounce) petting = false })
                 HeartBurstOverlay(hearts)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TidyText(pet.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Pill(stage.label, Cute.colors.butter.copy(alpha = 0.35f))
+                    TidyText(pet.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Pill(state.stage.label, Cute.colors.butter.copy(alpha = .28f))
                 }
-                TidyText(Pet.moodText(mood, sp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                PetBar("🍗", st.fullness, FULL, compact = true)
-                PetBar("💖", st.happiness, HAPPY, compact = true)
-                PetBar("✨", st.cleanliness, CLEAN, compact = true)
+                TidyText(Pet.moodText(Pet.mood(state, now), sp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                PetMeters(state, compact = true)
             }
         }
-        val today = bundle.today
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TidyText(
-                if (today.feeds == 0) "今天還沒有人餵${pet.name}" else "今天 ${tick(today.feeds > 0)} 餵飯 ${tick(today.plays > 0)} 陪玩 ${tick(today.pets >= Pet.TASK_PETS)} 摸摸 ${today.pets.coerceAtMost(Pet.TASK_PETS)}/${Pet.TASK_PETS}",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (today.feeds == 0) Cute.colors.bad else MaterialTheme.colorScheme.onSurface,
+                if (today.feeds == 0) "今天還沒有人餵${pet.name}" else "今天 ✓ 餵飯 ${tick(today.plays > 0)} 陪玩 ${tick(today.pets >= Pet.TASK_PETS)} 摸摸 ${today.pets.coerceAtMost(Pet.TASK_PETS)}/${Pet.TASK_PETS}",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (today.feeds == 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            SoftButton(if (today.feeds == 0 || st.fullness < 40) "去餵牠" else "照顧牠", small = true) { open(route) }
+            SoftButton(if (hungry) "去餵牠" else "照顧牠", small = true) { open(route) }
         }
     }
 }
 
 private fun tick(done: Boolean) = if (done) "✓" else "·"
 
-private val FULL = Color(0xFFFFA26B)
-private val HAPPY = Color(0xFFFF7FA8)
-private val CLEAN = Color(0xFF6FB8F2)
-
-/** 一條狀態：[emoji] 標示、[value] 0～100；太低變紅色 */
-@Composable
-private fun PetBar(emoji: String, value: Double, color: Color, label: String? = null, compact: Boolean = false) {
-    val v by animateFloatAsState((value / 100.0).toFloat().coerceIn(0f, 1f), tween(600), label = "bar")
-    val low = value < 25
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IllustratedIcon(emoji, Modifier.size(if (compact) 18.dp else 24.dp), label)
-        if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
-        Box(Modifier.weight(1f).height(if (compact) 8.dp else 12.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            Box(Modifier.fillMaxWidth(v).height(if (compact) 8.dp else 12.dp).clip(RoundedCornerShape(50)).background(if (low) Cute.colors.bad else color))
-        }
-        if (!compact) Text("${value.toInt()}", style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, modifier = Modifier.width(30.dp))
-    }
-}
-
-// ================================================================ 寵物的頁面
-
 /** [initial]：從狗狗的卡片、通知進來時先看狗狗 */
 @Composable
 fun PetScreen(s: AppState, vm: AppViewModel, back: () -> Unit, open: (String) -> Unit, initial: Species = Species.CAT) {
-    var species by remember { mutableStateOf(if (s.dogsReady) initial else Species.CAT) }
+    var species by rememberSaveable(initial) { mutableStateOf(initial) }
     val sp = if (s.dogsReady) species else Species.CAT
     val bundle = s.petOf(sp)
     val pet = bundle?.pet
+    val drafts = rememberSaveableStateHolder()
+    // Each animal owns its own playback, messages, scroll position and edit session.
+    // A late response from the repository must never put a dog toy in the cat's room.
+    key(sp, pet != null) {
+        var editing by rememberSaveable { mutableStateOf(false) }
+        var picker by rememberSaveable { mutableStateOf<String?>(null) }
+        fun goBack() {
+            when {
+                editing -> editing = false
+                picker != null -> picker = null
+                else -> back()
+            }
+        }
+        BackHandler(enabled = editing || picker != null) { goBack() }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 568.dp).fillMaxSize()) {
+                ScreenHeader(if (editing) "編輯寵物" else if (s.dogsReady) "我們的寵物" else "我們的貓咪", onBack = ::goBack) {
+                    if (s.paired && s.petReady && pet != null && !editing) {
+                        IconButton({ picker = null; editing = true }) { Icon(Icons.Rounded.Edit, "改名字、換品種") }
+                    }
+                }
+                if (s.paired && s.petReady && s.dogsReady && !editing) {
+                    Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+                        SpeciesTabs(s, sp) { species = it }
+                    }
+                }
+                if (s.paired && s.petReady && bundle != null && pet != null && !editing) {
+                    PetDashboard(s, vm, pet, bundle, picker, { picker = it }) { species = sp.other() }
+                } else {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+                        when {
+                            !s.paired -> EmptyState("配對之後就能一起養寵物", "🐾")
+                            !s.petReady -> CuteCard {
+                                Text("一起養一隻小貓", style = MaterialTheme.typography.titleMedium)
+                                TidyText("資料庫還沒有小貓。到「我的 › Supabase 與帳號」再執行一次 upgrade-v2.sql 就能養了。兩個人其中一個做就好。")
+                                SoftButton("怎麼更新", small = true) { open("account") }
+                            }
+                            bundle == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { LoadingDots() }
+                            pet == null -> drafts.SaveableStateProvider(sp.name) {
+                                PetEditor(s, vm, sp, null) {}
+                            }
+                            else -> PetEditor(s, vm, sp, pet) { editing = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Species.other() = if (this == Species.DOG) Species.CAT else Species.DOG
+
+@Composable
+private fun PetDashboard(
+    s: AppState, vm: AppViewModel, pet: PetDto, bundle: PetResponse, picker: String?,
+    pick: (String?) -> Unit, adoptOther: () -> Unit,
+) {
+    val sp = pet.kind
+    val now = rememberNow()
+    val state = petState(pet, now)
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    val hearts = rememberHeartBurst()
     var prop by remember { mutableStateOf<String?>(null) }
-    var say by remember { mutableStateOf<String?>(null) }
+    var active by remember { mutableStateOf<String?>(null) }
+    var feedback by remember { mutableStateOf<CareFeedback?>(null) }
+    var pending by remember { mutableStateOf<String?>(null) }
+    var waiting by remember { mutableStateOf(false) }
     var bounce by remember { mutableIntStateOf(0) }
     var confetti by remember { mutableIntStateOf(0) }
-    var grown by remember { mutableStateOf<String?>(null) }
-    var picker by remember { mutableStateOf<String?>(null) }
-    var renaming by remember { mutableStateOf(false) }
-    val hearts = rememberHeartBurst()
-    val listState = rememberLazyListState()
-    LaunchedEffect(sp, prop, bounce) { if (sp == Species.DOG && prop != null) { delay(MOTION_MS.toLong()); prop = null } }
-    LaunchedEffect(say, bounce) { if (say != null) { delay(3600); say = null } }
-    // 換成另一隻：拿出來的東西、說的話、正在改的都收起來
-    LaunchedEffect(sp) { prop = null; say = null; picker = null; renaming = false }
+    var grown by rememberSaveable { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(feedback, prop, bounce) {
+        val response = feedback ?: return@LaunchedEffect
+        if (response.sequence != null && prop != null) return@LaunchedEffect
+        delay(if (response.sequence != null) 950 else 3600)
+        feedback = null
+    }
+    LaunchedEffect(pending) {
+        waiting = false
+        if (pending != null) { delay(350); waiting = true }
+    }
+    fun returnToPet() {
+        if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset > 0) list.requestScrollToItem(0)
+    }
+    fun toggle(action: String) {
+        returnToPet()
+        pick(if (picker == action) null else action)
+    }
     fun care(action: String, item: String?) {
-        picker = null
-        // 摸摸馬上有反應，其他照顧在成功後播放
+        if (vm.busy || pending != null) return
+        pick(null)
+        feedback = null
+        returnToPet()
         fun showAction() {
             prop = item ?: action
+            active = action
             bounce++
-            if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(1)
         }
         if (action == "pet") {
             showAction()
-            hearts.burst(0.5f, 0.55f, 12)
+            hearts.burst(.5f, .55f, 9)
         }
-        vm.act { r ->
-            val res = r.petAction(action, item, sp)
-            if (action != "pet") showAction()
-            say = petReaction(action, item, res, sp)
-            petGain(res)?.let { vm.toast(it) }
-            if (res.grewTo != null) { confetti++; grown = res.grewTo }
+        vm.act { repo ->
+            pending = action
+            val result = try {
+                repo.petAction(action, item, sp)
+            } catch (error: AppException) {
+                // Keep expected care refusals with the animal that made them. Network
+                // and account failures still follow the app-wide error handling.
+                val line = when (error.code) {
+                    "pet_full" -> "我吃飽了，晚點再餵我吧"
+                    "pet_hungry" -> "肚子好餓，先餵我吃一點吧"
+                    "pet_clean" -> "我還很乾淨，摸摸我吧"
+                    "pet_treats" -> "今天的零食吃完了，明天再給我吧"
+                    else -> throw error
+                }
+                if (scope.isActive) feedback = CareFeedback(line)
+                return@act
+            } finally {
+                pending = null
+            }
+            if (!scope.isActive) return@act
+            if (action != "pet" && list.firstVisibleItemIndex == 0) showAction()
+            feedback = CareFeedback(petReaction(action, item, result, sp), petGain(result),
+                sequence = bounce.takeIf { prop != null && active == action })
+            if (result.grewTo != null) {
+                confetti++
+                grown = result.grewTo
+            }
         }
     }
-
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item { ScreenHeader(if (s.dogsReady) "我們的寵物" else "我們的貓咪", onBack = back) }
-            if (s.paired && s.petReady && s.dogsReady) item { SpeciesTabs(s, sp) { species = it } }
-            when {
-                !s.paired -> item { EmptyState("配對之後就能一起養寵物", "🐾") }
-                !s.petReady -> item {
-                    CuteCard {
-                        Text("一起養一隻小貓", style = MaterialTheme.typography.titleMedium)
-                        TidyText("資料庫還沒有小貓：到「我的 › Supabase 與帳號」再執行一次 upgrade-v2.sql 就能養了。兩個人其中一個做就好。")
-                        SoftButton("怎麼更新", small = true) { open("account") }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Reserve space even with the tray closed, so the room and speech bubble stay put
+        // when switching tools. In compact mode the meters and food tray have five text lines.
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val compactSpace = 248.dp + 94.dp * (fontScale - 1f)
+        val roomHeight = minOf((maxWidth - 32.dp) * .715f, maxHeight * .47f, maxHeight - compactSpace)
+            .coerceIn(166.dp, 350.dp)
+        val compactTray = picker != null && maxHeight - roomHeight < 350.dp * fontScale
+        LazyColumn(
+            state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "room") {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Cute.colors.card)) {
+                    PetRoom(pet, state, now, roomHeight, prop, feedback, bounce, hearts, vm.busy, waiting,
+                        onActionFinished = { if (it == bounce) { prop = null; active = null } },
+                        onPet = { care("pet", null) })
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = if (compactTray) 8.dp else 14.dp)) {
+                        PetMeters(state, compact = compactTray)
+                    }
+                    if (!compactTray) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        CareControls(sp, picker, pending ?: active, vm.busy, ::toggle, ::care)
                     }
                 }
-                bundle == null -> item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { LoadingDots() } }
-                pet == null -> item { key(sp) { if (sp == Species.DOG) AdoptDogCard(s, vm) else AdoptCard(s, vm) } }
-                else -> {
-                    item {
-                        PetRoom(pet, s, prop, say, bounce, hearts,
-                            onActionFinished = { if (it == bounce) prop = null },
-                            onPet = { care("pet", null) })
-                    }
-                    // 按筆：名字和品種的卡片直接換成可以改的（不用對話框，15 種貓排得開）
-                    item { if (renaming) EditPetCard(s, pet, vm) { renaming = false } else PetStatusCard(pet, s) { renaming = true } }
-                    item { CareCard(pet, bundle, picker, vm.busy, { picker = if (picker == it) null else it }, ::care) }
-                    item { TasksCard(pet, bundle) }
-                    item { PetHistoryCard(s, pet, bundle) }
-                    item { Note("每天都要有人餵牠，餓太久會不開心。晚上 8 點還沒有人餵、牠又餓了，會提醒你們兩個。連續每天都有人餵，每滿 ${Pet.STREAK_EVERY} 天多 ${Pet.STREAK_BONUS} 成長值。", "🐾") }
-                    if (s.dogsReady && s.petOf(sp.other())?.pet == null) item {
-                        SoftButton("也領養一隻${sp.other().label}", Modifier.fillMaxWidth()) { species = sp.other() }
+                if (picker != null) {
+                    Box(Modifier.padding(top = 10.dp)) {
+                        ItemTray(bundle, picker, vm.busy, compactTray, ::toggle, { pick(null) }, ::care)
                     }
                 }
+            }
+            item(key = "tasks") {
+                TasksCard(pet, bundle) { action ->
+                    if (action == "pet") care("pet", null)
+                    else { returnToPet(); pick(action) }
+                }
+            }
+            item(key = "growth") { PetStatusCard(pet, s, now, state) }
+            if (bundle.events.isNotEmpty()) item(key = "history") { PetHistoryCard(s, pet, bundle) }
+            item(key = "streak") {
+                Note("晚上 8 點還沒有人餵、牠又餓了，會提醒你們兩個。連續每天餵，每滿 ${Pet.STREAK_EVERY} 天多 ${Pet.STREAK_BONUS} 成長值。", "🐾")
+            }
+            if (s.dogsReady && s.petOf(sp.other())?.pet == null) item {
+                SoftButton("也領養一隻${sp.other().label}", Modifier.fillMaxWidth(), onClick = adoptOther)
             }
         }
         Confetti(confetti)
     }
     grown?.takeIf { prop == null }?.let { stage ->
-        val st = Pet.stagesOf(sp).firstOrNull { it.label == stage }
         AlertDialog(
             onDismissRequest = { grown = null },
             confirmButton = { TextButton({ grown = null }) { Text("好棒！") } },
-            title = { Text("${pet?.name ?: "牠"} 長大了！") },
+            title = { Text("${pet.name} 長大了！") },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    PetFigure(sp, pet?.coat ?: "orange", pet?.coat2, st?.let { Pet.stagesOf(sp).indexOf(it) } ?: 1, CatFace.HAPPY, Modifier.size(140.dp))
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PetFigure(sp, pet.coat, pet.coat2, Pet.stagesOf(sp).indexOfFirst { it.label == stage }, CatFace.HAPPY, Modifier.size(140.dp))
                     TidyText("現在是${stage}，謝謝你們的照顧", textAlign = TextAlign.Center)
                 }
             },
@@ -421,96 +514,9 @@ fun PetScreen(s: AppState, vm: AppViewModel, back: () -> Unit, open: (String) ->
     }
 }
 
-private fun Species.other() = if (this == Species.DOG) Species.CAT else Species.DOG
-
-/** 貓咪、狗狗切換（沒養的寫「還沒領養」） */
+/** 名字、品種、成長階段和連續照顧天數 */
 @Composable
-private fun SpeciesTabs(s: AppState, selected: Species, onSelect: (Species) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Species.entries.forEach { sp ->
-            val name = s.petOf(sp)?.pet?.name
-            ChoiceChip(name?.let { "$it（${sp.label}）" } ?: "${sp.label}・還沒領養", selected == sp, sp.emoji) { onSelect(sp) }
-        }
-    }
-}
-
-/** 牠的房間：白天有太陽、晚上有月亮和星星；點牠摸摸 */
-@Composable
-private fun PetRoom(pet: PetDto, s: AppState, prop: String?, say: String?, bounce: Int,
-    hearts: tw.xiaoliangkou.app.ui.components.HeartBurstState, onActionFinished: (Int) -> Unit, onPet: () -> Unit) {
-    val now = rememberNow()
-    val st = petState(pet, now)
-    val mood = Pet.mood(st, now)
-    val hour = now.atZone(Pet.TAIPEI).hour
-    val night = hour >= 19 || hour < 6
-    val face = catFaceFor(prop) ?: catFace(mood)
-    val sp = pet.kind
-    // A LazyColumn can remove the room while a toy is out. Discard that interrupted
-    // request so scrolling back into the room doesn't replay a care action.
-    val dismissToy by rememberUpdatedState { if (sp == Species.CAT && prop != null) onActionFinished(bounce) }
-    DisposableEffect(Unit) { onDispose { dismissToy() } }
-    Box(
-        Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(28.dp))
-            .clickable(remember { MutableInteractionSource() }, null, onClick = onPet)
-            .semantics { contentDescription = "摸摸${pet.name}" },
-    ) {
-        RoomBackground(night)
-        PetFigure(sp, pet.coat, pet.coat2, stageIndex(st.xp), face, Modifier.fillMaxSize().padding(top = 70.dp, bottom = 14.dp),
-            prop = prop, bounce = bounce, autonomous = true, onActionFinished = onActionFinished)
-        HeartBurstOverlay(hearts)
-        // 牠說的話（沒有的話是現在的心情）
-        val text = say ?: Pet.moodText(mood, sp)
-        TidyText(
-            text,
-            Modifier.align(Alignment.TopCenter).padding(top = 14.dp, start = 24.dp, end = 24.dp)
-                .clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.92f)).padding(horizontal = 14.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.titleSmall, color = Color(0xFF4A2B39), textAlign = TextAlign.Center, maxLines = 2,
-        )
-        Pill("點牠摸摸", Color.White.copy(alpha = 0.75f), Color(0xFF4A2B39), modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp))
-    }
-}
-
-@Composable
-private fun RoomBackground(night: Boolean) {
-    Canvas(Modifier.fillMaxSize()) {
-        val wall = if (night) listOf(Color(0xFF3E3A6E), Color(0xFF6A5A96)) else listOf(Color(0xFFFFF4E4), Color(0xFFFFE2EA))
-        drawRect(Brush.verticalGradient(wall))
-        // 窗戶
-        val win = Offset(size.width * 0.08f, size.height * 0.1f)
-        val ws = Size(size.width * 0.26f, size.height * 0.36f)
-        drawRoundRect(Color(0xFFFFFFFF).copy(alpha = 0.9f), Offset(win.x - 6f, win.y - 6f), Size(ws.width + 12f, ws.height + 12f), androidx.compose.ui.geometry.CornerRadius(18f))
-        drawRoundRect(if (night) Color(0xFF26245A) else Color(0xFFBFE6FF), win, ws, androidx.compose.ui.geometry.CornerRadius(14f))
-        if (night) {
-            drawCircle(Color(0xFFFFF2B3), ws.width * 0.16f, Offset(win.x + ws.width * 0.66f, win.y + ws.height * 0.3f))
-            drawCircle(Color(0xFF26245A), ws.width * 0.14f, Offset(win.x + ws.width * 0.6f, win.y + ws.height * 0.26f))
-            listOf(0.2f to 0.2f, 0.35f to 0.6f, 0.8f to 0.7f, 0.15f to 0.8f).forEach { (x, y) ->
-                drawCircle(Color.White, 3.5f, Offset(win.x + ws.width * x, win.y + ws.height * y))
-            }
-        } else {
-            drawCircle(Color(0xFFFFD45E), ws.width * 0.15f, Offset(win.x + ws.width * 0.7f, win.y + ws.height * 0.28f))
-            drawOval(Color.White, Offset(win.x + ws.width * 0.1f, win.y + ws.height * 0.55f), Size(ws.width * 0.5f, ws.height * 0.16f))
-            drawOval(Color.White, Offset(win.x + ws.width * 0.22f, win.y + ws.height * 0.47f), Size(ws.width * 0.3f, ws.height * 0.16f))
-        }
-        drawLine(Color.White, Offset(win.x + ws.width / 2, win.y), Offset(win.x + ws.width / 2, win.y + ws.height), 6f)
-        drawLine(Color.White, Offset(win.x, win.y + ws.height / 2), Offset(win.x + ws.width, win.y + ws.height / 2), 6f)
-        // 牆上的小相框（兩顆愛心）
-        val fx = size.width * 0.78f
-        val fy = size.height * 0.14f
-        drawRoundRect(Color(0xFFFFFFFF).copy(alpha = 0.85f), Offset(fx, fy), Size(size.width * 0.14f, size.height * 0.16f), androidx.compose.ui.geometry.CornerRadius(10f))
-        drawPath(tw.xiaoliangkou.app.ui.components.heartPath(fx + size.width * 0.07f, fy + size.height * 0.08f, size.height * 0.05f), Color(0xFFFF7FA8))
-        // 地板和地毯
-        val floorY = size.height * 0.74f
-        drawRect(if (night) Color(0xFF8E7091) else Color(0xFFF2D1B0), Offset(0f, floorY), Size(size.width, size.height - floorY))
-        drawLine(if (night) Color(0xFF7A5E7E) else Color(0xFFE6BD97), Offset(0f, floorY), Offset(size.width, floorY), 4f)
-        drawOval(if (night) Color(0xFFB98FC9) else Color(0xFFFFC2D4), Offset(size.width * 0.2f, size.height * 0.84f), Size(size.width * 0.6f, size.height * 0.14f))
-    }
-}
-
-/** 名字、長大到哪、三個狀態、成長值 */
-@Composable
-private fun PetStatusCard(pet: PetDto, s: AppState, rename: () -> Unit) {
-    val now = rememberNow()
-    val st = petState(pet, now)
+private fun PetStatusCard(pet: PetDto, s: AppState, now: Instant, st: Pet.State) {
     val stage = st.stage
     val sp = pet.kind
     val next = Pet.nextStage(st.xp, sp)
@@ -525,15 +531,11 @@ private fun PetStatusCard(pet: PetDto, s: AppState, rename: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(rename) { Icon(Icons.Rounded.Edit, "改名字、換品種") }
         }
         ButtonRow(spacing = 6.dp) {
             Pill(stage.label, Cute.colors.butter.copy(alpha = 0.35f))
             Pill(if (streak > 0) "連續照顧 $streak 天" else "今天開始連續照顧", Cute.colors.peach.copy(alpha = 0.3f))
         }
-        PetBar("🍗", st.fullness, FULL, "飽足")
-        PetBar("💖", st.happiness, HAPPY, "開心")
-        PetBar("✨", st.cleanliness, CLEAN, "乾淨")
         // 成長值：從這個階段到下一個階段
         val from = stage.xp
         val progress = if (next == null) 1f else ((st.xp - from).toFloat() / (next.xp - from)).coerceIn(0f, 1f)
@@ -559,90 +561,43 @@ private fun PetStatusCard(pet: PetDto, s: AppState, rename: () -> Unit) {
     }
 }
 
-/** 照顧牠：餵食、陪玩、摸摸、洗澡、梳毛；餵食和陪玩再選一種 */
+/** 任務可直接打開正確的食物、玩具選單或摸摸。 */
 @Composable
-private fun CareCard(pet: PetDto, bundle: PetResponse, picker: String?, busy: Boolean, toggle: (String) -> Unit, care: (String, String?) -> Unit) {
-    CuteCard {
-        SectionTitle("照顧${pet.name}")
-        val sp = pet.kind
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CareTile("🍚", "餵食", picker == "feed", Modifier.weight(1f)) { toggle("feed") }
-            CareTile(if (sp == Species.DOG) "🎾" else "🧶", "陪玩", picker == "play", Modifier.weight(1f)) { toggle("play") }
-            CareTile("🤚", "摸摸", false, Modifier.weight(1f)) { care("pet", null) }
-            CareTile("🛁", "洗澡", false, Modifier.weight(1f)) { care("bath", null) }
-            CareTile("💆", "梳毛", false, Modifier.weight(1f)) { care("brush", null) }
-        }
-        val items = when (picker) { "feed" -> Pet.foodsOf(sp); "play" -> Pet.toysOf(sp); else -> emptyList() }
-        items.forEach { item ->
-            val left = Pet.TREATS_PER_DAY - bundle.today.treats
-            val effect = listOfNotNull(
-                item.fullness.takeIf { it != 0 }?.let { "飽足 ${signed(it)}" },
-                item.happiness.takeIf { it != 0 }?.let { "開心 ${signed(it)}" },
-                item.cleanliness.takeIf { it != 0 }?.let { "乾淨 ${signed(it)}" },
-            ).joinToString(" · ")
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .bouncyClick(enabled = !busy) { care(if (picker == "feed") "feed" else "play", item.key) }.padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                EmojiBubble(item.emoji, Cute.colors.card, 40.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(item.label, style = MaterialTheme.typography.titleSmall)
-                    TidyText(effect, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (Pet.isTreat(item.key)) Pill("零食，今天還能給 ${left.coerceAtLeast(0)} 次", if (left > 0) Cute.colors.mint.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceVariant)
-                }
-            }
-        }
-        if (picker == null) TidyText(
-            "餓的時候餵、無聊的時候陪玩才會長大；吃太飽、太乾淨的時候牠會拒絕喔",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private fun signed(n: Int) = if (n > 0) "+$n" else "$n"
-
-@Composable
-private fun CareTile(emoji: String, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(20.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier)
-            .bouncyClick(haptic = true, onClick = onClick).padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        EmojiBubble(emoji, Cute.colors.butter.copy(alpha = 0.3f), 44.dp)
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    }
-}
-
-/** 今天的任務：餵飯、陪玩、摸摸 3 次 */
-@Composable
-private fun TasksCard(pet: PetDto, bundle: PetResponse) {
+private fun TasksCard(pet: PetDto, bundle: PetResponse, onTask: (String) -> Unit) {
     val t = bundle.today
-    val done = t.core().tasksDone
+    val fed = t.feeds > 0
+    val played = t.plays > 0
+    val stroked = t.pets >= Pet.TASK_PETS
+    val count = listOf(fed, played, stroked).count { it }
     CuteCard {
-        SectionTitle("今天的任務")
-        TaskRow("🍚", "有人餵${pet.name}吃飯", t.feeds > 0, if (t.feeds > 0) "${t.feeds} 次" else null)
-        TaskRow(if (pet.kind == Species.DOG) "🎾" else "🧶", "陪牠玩", t.plays > 0, if (t.plays > 0) "${t.plays} 次" else null)
-        TaskRow("🤚", "摸摸牠 ${Pet.TASK_PETS} 次", t.pets >= Pet.TASK_PETS, "${t.pets.coerceAtMost(Pet.TASK_PETS)}/${Pet.TASK_PETS}")
-        Note(
-            if (done) "今天的任務完成了！多了 ${Pet.TASK_BONUS} 成長值" else "三個都做完多 ${Pet.TASK_BONUS} 成長值，兩個人一起做也算",
-            if (done) "🏆" else "✨",
-            if (done) Cute.colors.mint.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("今天的任務", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Pill("完成 $count / 3", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Column {
+            TaskRow("kibble", "有人餵${pet.name}吃飯", fed, if (fed) "${t.feeds} 次" else "去餵食") { onTask("feed") }
+            TaskRow(if (pet.kind == Species.DOG) "ball" else "yarn", "陪牠玩", played,
+                if (played) "${t.plays} 次" else "去陪玩") { onTask("play") }
+            TaskRow("pet", "摸摸牠 ${Pet.TASK_PETS} 次", stroked, "${t.pets.coerceAtMost(Pet.TASK_PETS)}/${Pet.TASK_PETS}") { onTask("pet") }
+        }
+        TidyText(if (t.core().tasksDone) "今天的任務完成了！多了 ${Pet.TASK_BONUS} 成長值"
+            else "兩人一起完成三項任務，可獲得 ${Pet.TASK_BONUS} 成長值。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun TaskRow(emoji: String, text: String, done: Boolean, count: String?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        IllustratedIcon(if (done) "✅" else "⬜", Modifier.size(24.dp), if (done) "已完成" else "待完成")
-        IllustratedIcon(emoji, Modifier.size(26.dp))
-        TidyText(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        if (count != null) Text(count, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun TaskRow(icon: String, text: String, done: Boolean, count: String, onClick: () -> Unit) {
+    val accent = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .then(if (done) Modifier else Modifier.bouncyClick(onClick = onClick))
+        .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CareIllustration(icon, Modifier.size(28.dp))
+        TidyText(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(count, style = MaterialTheme.typography.labelMedium, color = accent)
+        if (done) Icon(Icons.Rounded.CheckCircle, "已完成", Modifier.size(20.dp), tint = Cute.colors.good)
+        else Icon(Icons.Rounded.ChevronRight, "待完成", Modifier.size(20.dp), tint = accent)
     }
 }
 
@@ -663,153 +618,6 @@ private fun PetHistoryCard(s: AppState, pet: PetDto, bundle: PetResponse) {
                 }
                 val xp = if (n > 1) null else e.xp.takeIf { it > 0 }
                 if (xp != null) Pill("+$xp", Cute.colors.butter.copy(alpha = 0.35f))
-            }
-        }
-    }
-}
-
-/** 領養：選毛色、取名字 */
-@Composable
-private fun AdoptCard(s: AppState, vm: AppViewModel) {
-    var coat by remember { mutableStateOf(Pet.coats.first().key) }
-    var name by remember { mutableStateOf("") }
-    val valid = Pet.cleanName(name.ifBlank { "咪咪" }) != null
-    CuteCard {
-        Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(22.dp)).background(Cute.colors.butter.copy(alpha = 0.25f))) {
-            PetCat(coat, 0, CatFace.HAPPY, Modifier.fillMaxSize().padding(top = 10.dp, bottom = 6.dp))
-        }
-        Text("領養一隻小貓", style = MaterialTheme.typography.titleLarge)
-        TidyText("你和 ${s.partnerName} 一起養，兩個人都能餵牠、陪牠玩。每天都要有人來看牠，牠會從小奶貓慢慢長成大胖貓。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("選一隻", style = MaterialTheme.typography.titleSmall)
-        CoatGrid(s, vm, coat) { coat = it }
-        CuteField(name, { name = it }, "幫牠取名字", placeholder = "例如：麻糬、湯圓（沒填就叫咪咪）", supporting = "最多 ${Pet.NAME_MAX} 個字，之後也可以改", isError = !valid)
-        CuteButton("領養${Pet.coat(coat).label}", Modifier.fillMaxWidth(), enabled = valid && !vm.busy) {
-            vm.act("歡迎回家！", hearts = true) { it.adoptPet(name.ifBlank { "咪咪" }, coat) }
-        }
-    }
-}
-
-/** 選哪一種貓：一排三隻；資料庫還存不了的品種（schema 9 以前）鎖起來，點了說要更新 */
-@Composable
-private fun CoatGrid(s: AppState, vm: AppViewModel, selected: String, stage: Int = 0, onSelect: (String) -> Unit) {
-    ButtonRow(maxPerRow = 3, spacing = 8.dp) {
-        Pet.coats.forEach { c ->
-            val ready = s.canPickCoat(c)
-            CoatChoice(c, selected == c.key, stage, locked = !ready) {
-                if (ready) onSelect(c.key) else vm.toast("再更新一次資料庫就能選${c.label}了（我的 › Supabase 與帳號）")
-            }
-        }
-    }
-    if (Pet.coats.any { !s.canPickCoat(it) }) {
-        TidyText("尚未開放的品種要再執行一次 upgrade-v2.sql 才能選", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun CoatChoice(c: Pet.Coat, selected: Boolean, stage: Int, locked: Boolean, size: Dp = 84.dp, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(20.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier)
-            .bouncyClick(onClick = onClick).padding(6.dp)
-            .alpha(if (locked) 0.45f else 1f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PetCat(c.key, stage, if (selected) CatFace.HAPPY else CatFace.OK, Modifier.fillMaxWidth().height(size * 0.8f), animated = false)
-        Text(if (locked) "${c.label}（未開放）" else c.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** 改名字、換品種：上面預覽改好的樣子（牠現在的大小）；狗狗可以換成混種或純種 */
-@Composable
-private fun EditPetCard(s: AppState, pet: PetDto, vm: AppViewModel, close: () -> Unit) {
-    val sp = pet.kind
-    var name by remember { mutableStateOf(pet.name) }
-    var coat by remember { mutableStateOf(pet.coat) }
-    var coat2 by remember { mutableStateOf(pet.coat2) }
-    val valid = Pet.cleanName(name) != null
-    val stage = stageIndex(pet.xp)
-    CuteCard {
-        Text("幫${pet.name}改名字、換品種", style = MaterialTheme.typography.titleMedium)
-        Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(22.dp)).background(Cute.colors.butter.copy(alpha = 0.25f))) {
-            PetFigure(sp, coat, coat2, stage, CatFace.HAPPY, Modifier.fillMaxSize().padding(top = 8.dp, bottom = 6.dp))
-        }
-        CuteField(name, { name = it }, "名字", supporting = "最多 ${Pet.NAME_MAX} 個字", isError = !valid)
-        if (sp == Species.DOG) {
-            BreedPicker(coat, coat2, stage, { coat = it; if (coat2 == it) coat2 = null }, { coat2 = it })
-        } else {
-            Text("牠是哪一種貓", style = MaterialTheme.typography.titleSmall)
-            CoatGrid(s, vm, coat, stage) { coat = it }
-        }
-        ButtonRow {
-            SoftButton("取消", small = true) { close() }
-            CuteButton("好了", small = true, enabled = valid && !vm.busy) { vm.act("改好了", onDone = close) { it.editPet(name, coat, sp, coat2) } }
-        }
-    }
-}
-
-/** 領養狗狗：選品種（可以是兩種的混種）、取名字 */
-@Composable
-private fun AdoptDogCard(s: AppState, vm: AppViewModel) {
-    var coat by remember { mutableStateOf(Pet.dogBreeds.first().key) }
-    var coat2 by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
-    val fallback = Species.DOG.defaultName
-    val valid = Pet.cleanName(name.ifBlank { fallback }) != null
-    CuteCard {
-        Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(22.dp)).background(Cute.colors.butter.copy(alpha = 0.25f))) {
-            PetDog(coat, coat2, 0, CatFace.HAPPY, Modifier.fillMaxSize().padding(top = 10.dp, bottom = 6.dp))
-        }
-        Text("領養一隻小狗", style = MaterialTheme.typography.titleLarge)
-        TidyText(
-            "你和 ${s.partnerName} 一起養，兩個人都能餵牠、帶牠散步。每天都要有人來看牠，牠會從小奶狗慢慢長成大胖狗。" +
-                if (s.pet?.pet != null) "貓咪也照樣養著。" else "",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        BreedPicker(coat, coat2, 0, { coat = it; if (coat2 == it) coat2 = null }, { coat2 = it })
-        CuteField(name, { name = it }, "幫牠取名字", placeholder = "例如：豆豆、旺財（沒填就叫$fallback）", supporting = "最多 ${Pet.NAME_MAX} 個字，之後也可以改", isError = !valid)
-        CuteButton("領養${Pet.mixNickname(coat, coat2)?.let { "${it}混種" } ?: Pet.breed(coat).label}", Modifier.fillMaxWidth(), enabled = valid && !vm.busy) {
-            vm.act("歡迎回家！", hearts = true) { it.adoptPet(name.ifBlank { fallback }, coat, Species.DOG, coat2) }
-        }
-    }
-}
-
-/**
- * 狗狗的品種：先選主要的品種（決定毛色和花紋），打開「混種」再選混到的另一種（身形、耳朵各取一半）。
- * 例如柴犬 × 臘腸犬：柴犬的毛色，腿短一點、身體長一點
- */
-@Composable
-private fun BreedPicker(coat: String, coat2: String?, stage: Int, onCoat: (String) -> Unit, onCoat2: (String?) -> Unit) {
-    Text(if (coat2 == null) "牠是哪一種狗" else "主要的品種（毛色、花紋）", style = MaterialTheme.typography.titleSmall)
-    DogGrid(coat, null, stage, onCoat)
-    ToggleRow("混種", coat2 != null, subtitle = "再選一種，身形和耳朵會混在一起", emoji = "🐾") { on ->
-        onCoat2(if (on) Pet.dogBreeds.first { it.key != coat }.key else null)
-    }
-    if (coat2 != null) {
-        Text("混到的品種", style = MaterialTheme.typography.titleSmall)
-        DogGrid(coat2, coat, stage) { onCoat2(it) }
-        TidyText(
-            "${Pet.breedLabel(coat, coat2)}，可以叫牠「${Pet.mixNickname(coat, coat2)}」",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** 15 種狗：一排三隻；[exclude] 是另一邊已經選的（混種不能兩種一樣） */
-@Composable
-private fun DogGrid(selected: String, exclude: String?, stage: Int, onSelect: (String) -> Unit) {
-    ButtonRow(maxPerRow = 3, spacing = 8.dp) {
-        Pet.dogBreeds.filter { it.key != exclude }.forEach { b ->
-            val on = selected == b.key
-            Column(
-                Modifier.clip(RoundedCornerShape(20.dp))
-                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .then(if (on) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)) else Modifier)
-                    .bouncyClick { onSelect(b.key) }.padding(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PetDog(b.key, null, stage.coerceAtLeast(3), if (on) CatFace.HAPPY else CatFace.OK, Modifier.fillMaxWidth().height(67.dp), animated = false)
-                Text(b.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

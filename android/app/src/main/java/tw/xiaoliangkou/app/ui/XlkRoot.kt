@@ -1,6 +1,7 @@
 package tw.xiaoliangkou.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,14 +12,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -26,17 +30,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetDefaults
@@ -68,16 +67,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import tw.xiaoliangkou.app.R
 import tw.xiaoliangkou.app.data.Banner
 import tw.xiaoliangkou.app.data.SettingsStore
 import tw.xiaoliangkou.app.data.toInstantOrNull
@@ -86,7 +90,6 @@ import tw.xiaoliangkou.app.ui.components.CuteButton
 import tw.xiaoliangkou.app.ui.components.HeartBurstOverlay
 import tw.xiaoliangkou.app.ui.components.LoadingDots
 import tw.xiaoliangkou.app.ui.components.SoftButton
-import tw.xiaoliangkou.app.ui.components.bouncyClick
 import tw.xiaoliangkou.app.ui.components.rememberHeartBurst
 import tw.xiaoliangkou.app.ui.screens.AccountScreen
 import tw.xiaoliangkou.app.ui.screens.AnniversaryScreen
@@ -106,6 +109,7 @@ import tw.xiaoliangkou.app.ui.screens.GuessSheet
 import tw.xiaoliangkou.app.ui.screens.HistoryScreen
 import tw.xiaoliangkou.app.ui.screens.HomeScreen
 import tw.xiaoliangkou.app.ui.screens.InviteConfirmDialog
+import tw.xiaoliangkou.app.ui.screens.LocalReselections
 import tw.xiaoliangkou.app.ui.screens.LoginScreen
 import tw.xiaoliangkou.app.ui.screens.MapScreen
 import tw.xiaoliangkou.app.ui.screens.MemoSheet
@@ -132,7 +136,6 @@ import tw.xiaoliangkou.app.ui.screens.WeatherScreen
 import tw.xiaoliangkou.app.ui.screens.WelcomeScreen
 import tw.xiaoliangkou.app.ui.screens.WidgetsScreen
 import tw.xiaoliangkou.app.ui.theme.Cute
-import java.time.LocalDate
 
 /** 底部面板的種類 */
 sealed interface SheetSpec {
@@ -144,8 +147,13 @@ sealed interface SheetSpec {
     data object ParseTest : SheetSpec
     data object Avatar : SheetSpec
     /** [name]：從地圖搜尋新增時，先填好的名稱 */
-    data class PlaceEdit(val id: String?, val lat: Double, val lng: Double, val name: String = "") : SheetSpec
-    data class EventEdit(val id: String?, val date: LocalDate) : SheetSpec
+    data class PlaceEdit(val id: String?, val lat: Double, val lng: Double, val name: String = "", val relocating: Boolean = false) : SheetSpec
+    data class EventEdit(
+        val id: String?,
+        val date: LocalDate,
+        val initialPlace: String = "",
+        val initialPlaceId: String? = null,
+    ) : SheetSpec
     data class AnniversaryEdit(val id: String?) : SheetSpec
     data class PeriodEdit(val forPartner: Boolean) : SheetSpec
     data class NoteEdit(val id: String?) : SheetSpec
@@ -158,11 +166,11 @@ sealed interface SheetSpec {
 }
 
 private val TABS = listOf(
-    Triple("home", "首頁", Icons.Rounded.Home),
-    Triple("map", "地圖", Icons.Rounded.Map),
-    Triple("money", "帳本", Icons.Rounded.AccountBalanceWallet),
-    Triple("calendar", "日曆", Icons.Rounded.CalendarMonth),
-    Triple("more", "我的", Icons.Rounded.Person),
+    Triple("home", "首頁", R.drawable.shortcut_house),
+    Triple("map", "地圖", R.drawable.shortcut_map),
+    Triple("money", "帳本", R.drawable.shortcut_wallet),
+    Triple("calendar", "日曆", R.drawable.shortcut_calendar),
+    Triple("more", "我的", R.drawable.shortcut_profile),
 )
 
 private fun bannerEmoji(kind: String) = when (kind) {
@@ -178,7 +186,8 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
     val s by vm.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val hearts = rememberHeartBurst()
-    var banner by remember { mutableStateOf<Banner?>(null) }
+    var banner by remember(repo) { mutableStateOf<Banner?>(null) }
+    var bannerVisible by remember(repo) { mutableStateOf(false) }
     var pendingRoute by remember { mutableStateOf<String?>(null) }
     val pendingInvite by vm.container.pendingInvite.collectAsState()
 
@@ -187,12 +196,13 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
     }
     LaunchedEffect(vm) { vm.hearts.collect { hearts.burst() } }
     LaunchedEffect(vm) { vm.container.notices.collect { vm.toast(it) } }
-    LaunchedEffect(vm) {
+    LaunchedEffect(vm, repo) {
         vm.banners.collectLatest { b ->
             banner = b
+            bannerVisible = true
             if (b.kind == "comfort") hearts.burst(0.5f, 0.35f, 22)
             delay(4500)
-            banner = null
+            bannerVisible = false
         }
     }
     LaunchedEffect(deepLink) { if (deepLink != null) { pendingRoute = deepLink; onDeepLinkHandled() } }
@@ -209,8 +219,10 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
         }
         Box(Modifier.statusBarsPadding().padding(top = 8.dp)) {
             val b = banner
-            BannerCard(b != null, bannerEmoji(b?.kind ?: ""), b?.title ?: "", b?.body) {
-                pendingRoute = b?.route; banner = null
+            BannerCard(bannerVisible, bannerEmoji(b?.kind ?: ""), b?.title ?: "", b?.body,
+                onDismiss = { bannerVisible = false }) {
+                pendingRoute = b?.route
+                bannerVisible = false
             }
         }
         HeartBurstOverlay(hearts)
@@ -293,7 +305,10 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
     // 從通知、存好的約會指定日曆要看哪天：跳過去一次就清掉（之後再進日曆照樣從今天開始）。
     // 第二個值讓同一天再指定一次也會跳
     var calendarJump by remember { mutableStateOf<Pair<LocalDate, Long>?>(null) }
+    var mapPlace by remember(s.couple?.id) { mutableStateOf<Pair<String, String?>?>(null) }
+    var returnToDate by rememberSaveable(s.myId, s.couple?.id) { mutableStateOf(false) }
     val tabIds = TABS.map { it.first }
+    val reselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
     val open: (String) -> Unit = { target ->
         val r = when {
             // 生活紀錄、紀念日的通知：「calendar/2026-10-15」直接打開那一天
@@ -314,10 +329,14 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
             }
             else -> target
         }
-        if (r in tabIds) nav.navigate(r) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+        if (r in tabIds) {
+            // 日曆開地圖也使用分頁切換，否則儲存日曆的返回堆疊時會把地圖一起存回去。
+            if (r != "map") returnToDate = false
+            if (nav.currentDestination?.route != r) nav.navigate(r) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         } else nav.navigate(r) { launchSingleTop = true }
     }
     val back: () -> Unit = { nav.popBackStack() }
@@ -326,42 +345,67 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = { if (route == null || route in tabIds) CuteBottomBar(route ?: "home", open) },
+        bottomBar = {
+            if (route == null || route in tabIds) CuteBottomBar(route ?: "home") { tab ->
+                if (tab == route) reselections.tryEmit(tab) else open(tab)
+            }
+        },
     ) { pad ->
-        NavHost(
-            nav, "home", Modifier.padding(pad).statusBarsPadding(),
-            enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 10 } },
-            exitTransition = { fadeOut(tween(160)) },
-            popEnterTransition = { fadeIn(tween(220)) },
-            popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { it / 10 } },
-        ) {
-            composable("home") { HomeScreen(s, vm, open, showSheet) }
-            composable("map") { MapScreen(s, vm, showSheet) }
-            composable("money") { MoneyScreen(s, vm, showSheet) }
-            composable("calendar") { CalendarScreen(s, vm, showSheet, calendarJump?.first, calendarJump?.second ?: 0L) { calendarJump = null } }
-            composable("more") { MoreScreen(s, vm, showSheet, open) }
-            composable("mood") { MoodScreen(s, vm, back = back) }
-            composable("anniv") { AnniversaryScreen(s, vm, back, showSheet) }
-            composable("cycle") { CycleScreen(s, vm, back, showSheet) }
-            composable("history") { HistoryScreen(s, vm, back) }
-            composable("privacy") { PrivacyScreen(s, vm, back) }
-            composable("notif") { NotificationScreen(s, vm, back) }
-            composable("widgets") { WidgetsScreen(s, vm, back) }
-            composable("profile") { MyProfileScreen(s, vm, back) }
-            composable("partner") { PartnerProfileScreen(s, vm, back, showSheet) }
-            composable("memos") { MemosScreen(s, vm, back, showSheet) }
-            composable("fortune") { FortuneScreen(s, vm, back) }
-            composable("weather") { WeatherScreen(s, vm, back, open) }
-            composable("pet") { PetScreen(s, vm, back, open) }
-            composable("pet/dog") { PetScreen(s, vm, back, open, tw.xiaoliangkou.app.core.Pet.Species.DOG) }
-            composable("security") { SecurityScreen(vm, back) }
-            composable("account") { AccountScreen(s, vm, back = back) }
-            composable("permissions") { PermissionsScreen(vm, back, null) }
-            composable("demo") { DemoConsole(s, vm, back) }
+        CompositionLocalProvider(LocalReselections provides reselections) {
+            NavHost(
+                // Scaffold already includes the status bar, system gestures and any bottom bar.
+                nav, "home", Modifier.padding(pad).consumeWindowInsets(pad),
+                enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 10 } },
+                exitTransition = { fadeOut(tween(160)) },
+                popEnterTransition = { fadeIn(tween(220)) },
+                popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { it / 10 } },
+            ) {
+                composable("home") { HomeScreen(s, vm, open, showSheet) }
+                composable("map") {
+                    MapScreen(s, vm, showSheet, initialPlace = mapPlace?.first, initialPlaceId = mapPlace?.second,
+                        onPlaceHandled = { mapPlace = null },
+                        onSharing = { open("privacy") }, backToDate = if (returnToDate) ({ open("calendar") }) else null)
+                }
+                composable("money") { MoneyScreen(s, vm, showSheet) }
+                composable("calendar") {
+                    CalendarScreen(s, vm, showSheet, calendarJump?.first, calendarJump?.second ?: 0L,
+                        onMap = { address, id ->
+                            mapPlace = address to id
+                            returnToDate = true
+                            open("map")
+                        }) { calendarJump = null }
+                }
+                composable("more") { MoreScreen(s, vm, showSheet, open) }
+                composable("mood") { MoodScreen(s, vm, back = back) }
+                composable("anniv") { AnniversaryScreen(s, vm, back, showSheet) }
+                composable("cycle") { CycleScreen(s, vm, back, showSheet) }
+                composable("history") { HistoryScreen(s, vm, back) }
+                composable("privacy") { PrivacyScreen(s, vm, permissions = { open("permissions") }, back = back) }
+                composable("notif") { NotificationScreen(s, vm, back) }
+                composable("widgets") { WidgetsScreen(s, vm, back) }
+                composable("profile") { MyProfileScreen(s, vm, back) }
+                composable("partner") { PartnerProfileScreen(s, vm, back, showSheet) }
+                composable("memos") { MemosScreen(s, vm, back, showSheet) }
+                composable("fortune") { FortuneScreen(s, vm, back) }
+                composable("weather") { WeatherScreen(s, vm, back, open) }
+                composable("pet") { PetScreen(s, vm, back, open) }
+                composable("pet/dog") { PetScreen(s, vm, back, open, tw.xiaoliangkou.app.core.Pet.Species.DOG) }
+                composable("security") { SecurityScreen(vm, back) }
+                composable("account") { AccountScreen(s, vm, back = back) }
+                composable("permissions") { PermissionsScreen(vm, back, null) }
+                composable("demo") { DemoConsole(s, vm, back) }
+            }
         }
     }
 
-    sheet?.let { current -> SheetHost(s, vm, current, close = { sheet = null }) { calendarJump = it to System.nanoTime() } }
+    sheet?.let { current ->
+        SheetHost(s, vm, current, close = { if (sheet == current) sheet = null },
+            onExpenseEdit = { if (sheet == current) sheet = SheetSpec.ExpenseEdit(it) },
+            onPlaceSaved = { if (sheet == current) mapPlace = "" to it }) { day ->
+            if (current is SheetSpec.EventEdit && current.initialPlace.isNotBlank()) open("calendar/$day")
+            else calendarJump = day to System.nanoTime()
+        }
+    }
 }
 
 /** 還沒配對也能用的頁面（都有「還沒配對」的版本）；桌面的備忘錄小工具點了會到「memos」 */
@@ -397,19 +441,23 @@ private fun UnpairedScaffold(vm: AppViewModel, pendingRoute: String?, routeHandl
 
 /** 打開的底部面板。[onEventSaved]：存好約會後日曆跳到那天 */
 @Composable
-private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, current: SheetSpec, close: () -> Unit, onEventSaved: (LocalDate) -> Unit) = key(current) {
-    // 會寫一大段字、放照片和語音的面板：還沒儲存就滑掉、點外面、按返回時先問一下
-    val guarded = current is SheetSpec.DayEntryEdit || current is SheetSpec.MemoEdit || current is SheetSpec.NoteEdit
-    XlkSheet(guarded, close) {
+private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, current: SheetSpec,
+    close: () -> Unit, onPlaceSaved: (String) -> Unit = {}, onExpenseEdit: ((String) -> Unit)? = null,
+    onEventSaved: (LocalDate) -> Unit) = key(current) {
+    // 有填資料的面板，滑掉、點外面或按返回時先確認。
+    val guarded = current is SheetSpec.DayEntryEdit || current is SheetSpec.MemoEdit || current is SheetSpec.NoteEdit ||
+        current is SheetSpec.EventEdit || current is SheetSpec.PlaceEdit || current is SheetSpec.ExpenseEdit
+    XlkSheet(guarded, close, scrollContent = current != SheetSpec.ParseTest) {
         when (current) {
             is SheetSpec.Comfort -> ComfortSheet(s, vm, replyTo = current.replyTo, close = close)
             is SheetSpec.GuessIt -> GuessSheet(s, vm, current.id, close)
             is SheetSpec.ExpenseEdit -> ExpenseEditSheet(s, vm, current.id, close)
             is SheetSpec.ExpenseView -> ExpenseViewSheet(s, current.id, close)
-            SheetSpec.ParseTest -> ParseTestSheet(vm, close)
+            SheetSpec.ParseTest -> ParseTestSheet(vm, onExpenseEdit, close)
             SheetSpec.Avatar -> AvatarSheet(s, vm, close)
-            is SheetSpec.PlaceEdit -> PlaceSheet(s, vm, current.id, current.lat, current.lng, current.name, close)
-            is SheetSpec.EventEdit -> EventSheet(s, vm, current.id, current.date) { onEventSaved(current.date); close() }
+            is SheetSpec.PlaceEdit -> PlaceSheet(s, vm, current.id, current.lat, current.lng, current.name, current.relocating, onPlaceSaved, close)
+            is SheetSpec.EventEdit -> EventSheet(s, vm, current.id, current.date, current.initialPlace,
+                current.initialPlaceId, onSaved = onEventSaved, close = close)
             is SheetSpec.AnniversaryEdit -> AnniversarySheet(s, vm, current.id, close)
             is SheetSpec.PeriodEdit -> PeriodSheet(vm, current.forPartner, close)
             is SheetSpec.NoteEdit -> NoteSheet(s, vm, current.id, close)
@@ -443,7 +491,9 @@ fun SheetDraftGuard(dirty: Boolean) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun XlkSheet(guarded: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun XlkSheet(
+    guarded: Boolean, close: () -> Unit, scrollContent: Boolean = true, content: @Composable () -> Unit,
+) {
     val draft = remember { SheetDraft() }
     var askDiscard by remember { mutableStateOf(false) }
     // 往下滑、點外面：先擋下來問
@@ -462,7 +512,10 @@ internal fun XlkSheet(guarded: Boolean, close: () -> Unit, content: @Composable 
             else scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) close() }
         }
         CompositionLocalProvider(LocalSheetDraft provides draft) {
-            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+            // 自動記帳有固定的分頁列，只有下方的內容需要捲動。
+            val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(Modifier.fillMaxWidth().imePadding().then(scroll)
+                .padding(start = 20.dp, end = 20.dp, bottom = if (scrollContent) 32.dp else 12.dp)) {
                 content()
             }
         }
@@ -481,26 +534,28 @@ internal fun XlkSheet(guarded: Boolean, close: () -> Unit, content: @Composable 
 @Composable
 private fun CuteBottomBar(route: String, open: (String) -> Unit) {
     Row(
-        Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth()
-            .shadow(18.dp, RoundedCornerShape(30.dp), ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-            .clip(RoundedCornerShape(30.dp)).background(Cute.colors.card).padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        Modifier.fillMaxWidth().background(Cute.colors.card).navigationBarsPadding()
+            .selectableGroup().padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        TABS.forEach { (id, label, icon) -> TabItem(id == route, label, icon, Modifier.weight(1f)) { open(id) } }
+        TABS.forEach { (id, label, icon) ->
+            TabItem(id == route, label, icon, Modifier.weight(1f)) { open(id) }
+        }
     }
 }
 
 @Composable
-private fun TabItem(selected: Boolean, label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, label = "tabBg")
-    val fg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, label = "tabFg")
-    val lift by animateFloatAsState(if (selected) -3f else 0f, spring(dampingRatio = 0.35f, stiffness = 400f), label = "tabLift")
-    val scale by animateFloatAsState(if (selected) 1.12f else 1f, spring(dampingRatio = 0.35f, stiffness = 400f), label = "tabScale")
+private fun TabItem(selected: Boolean, label: String, @DrawableRes icon: Int, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, label = "tabBg")
+    val scale by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = .82f, stiffness = 500f), label = "tabScale")
     Column(
-        modifier.height(56.dp).clip(RoundedCornerShape(24.dp)).background(bg).bouncyClick(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(19.dp)).background(bg)
+            .selectable(selected, role = Role.Tab, onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(24.dp).graphicsLayer { translationY = lift.dp.toPx(); scaleX = scale; scaleY = scale })
-        Text(label, style = MaterialTheme.typography.labelSmall, color = fg)
+        Image(painterResource(icon), null, Modifier.size(26.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+        Text(label, style = MaterialTheme.typography.bodySmall, color = if (selected) colors.primary else colors.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }

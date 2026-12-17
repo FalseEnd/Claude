@@ -11,11 +11,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.CoroutineScope
@@ -124,6 +130,22 @@ class MoreMoodsScreensTest {
         sheet { ComfortSheet(s.copy(schemaOutdated = true, dbSchema = 0), vm, giphy) {} }
         assertTrue(has("執行 upgrade-v2.sql 就有更多安撫可以選"))
         assertFalse(has("送出") && has("晚安"))
+    }
+
+    @Config(qualifiers = "zh-rTW-w320dp-h600dp-xhdpi", fontScale = 1.35f)
+    @Test fun smallPhoneKeepsRecipientAndSubmitVisibleWhileEditing() {
+        val hidden = s.copy(mySharing = s.mySharing!!.copy(shareMood = false), moods = emptyList())
+        show { MoodScreen(hidden, vm, giphy) {} }
+        compose.onNodeWithText("更新心情").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("委屈").performScrollTo().performClick()
+        compose.onNodeWithText("委屈").assertIsSelected()
+        compose.onNodeWithText("只有自己看得到").assertIsDisplayed()
+        compose.onNodeWithText("更新心情").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("留言和貼圖").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("想多說一點（選填）").assertIsDisplayed().performTextInput("下班後想散步")
+        compose.onNodeWithText("更新心情").assertIsDisplayed().assertIsEnabled()
+        capture("36e_mood_compact")
     }
 
     @Test fun aNewMoodIsPosted() {

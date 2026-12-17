@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,15 +49,19 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -63,6 +69,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -74,6 +82,7 @@ import tw.xiaoliangkou.app.data.DateEvent
 import tw.xiaoliangkou.app.ui.AppViewModel
 import tw.xiaoliangkou.app.ui.Fmt
 import tw.xiaoliangkou.app.ui.SheetSpec
+import tw.xiaoliangkou.app.ui.SheetDraftGuard
 import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import tw.xiaoliangkou.app.ui.components.ChoiceChip
 import tw.xiaoliangkou.app.ui.components.CountUpText
@@ -105,10 +114,42 @@ import java.time.ZoneOffset
  * [jumpId] 不一樣時，同一天也會再跳一次
  */
 @Composable
-fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, jumpTo: LocalDate? = null, jumpId: Long = 0L, onJumped: () -> Unit = {}) {
+fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, jumpTo: LocalDate? = null, jumpId: Long = 0L, onMap: ((String, String?) -> Unit)? = null, onJumped: () -> Unit = {}) {
     val today = LocalDate.now()
-    var month by remember { mutableStateOf(YearMonth.from(jumpTo ?: today)) }
-    var selected by remember { mutableStateOf(jumpTo ?: today) }
+    var selected by rememberSaveable(s.myId, s.couple?.id) { mutableStateOf(jumpTo ?: today) }
+    var desiredDay by rememberSaveable(s.myId, s.couple?.id) { mutableStateOf(selected.dayOfMonth) }
+    val month = YearMonth.from(selected)
+    var chooseDate by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    val repo by vm.repo.collectAsState()
+    var failed by remember(month, repo) { mutableStateOf(false) }
+    LaunchedEffect(repo, month, retry, s.couple?.id) {
+        val source = repo ?: return@LaunchedEffect
+        if (!s.paired) return@LaunchedEffect
+        failed = false
+        delay(250)
+        try {
+            source.loadEventMonth(month)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val listState = rememberTabListState("calendar")
+    fun select(d: LocalDate) {
+        selected = d
+        desiredDay = d.dayOfMonth
+    }
+    fun changeMonth(offset: Long) {
+        // 一月底翻到二月，選 28 或 29 日；再翻到三月，仍回到 31 日。
+        val next = month.plusMonths(offset)
+        selected = next.atDay(desiredDay.coerceAtMost(next.lengthOfMonth()))
+    }
+    if (chooseDate) DatePickerPopup(selected.toString(), { chooseDate = false }) {
+        select(LocalDate.parse(it))
+        chooseDate = false
+    }
     val showCycle = s.cycleVisible && s.cyclePeriods.isNotEmpty()
     val eventsByDay = s.events.groupBy { it.localDate }
     val annByDay = s.anniversaries.mapNotNull { a ->
@@ -122,24 +163,36 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
     // 從通知、存好的約會指定了日期（已經在日曆上也一樣）：跳到那一天
     LaunchedEffect(jumpTo, jumpId) {
         val d = jumpTo ?: return@LaunchedEffect
-        selected = d; month = YearMonth.from(d)
+        select(d)
+        listState.scrollToItem(0)
         onJumped()
     }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            ScreenHeader("日曆") { CuteButton("約會", icon = Icons.Rounded.Add, small = true) { sheet(SheetSpec.EventEdit(null, selected)) } }
+            ScreenHeader("日曆") {
+                if (selected != today) TextButton(onClick = { select(today) }) { Text("回今天") }
+                CuteButton("約會", icon = Icons.Rounded.Add, small = true) { sheet(SheetSpec.EventEdit(null, selected)) }
+            }
         }
         item {
             CuteCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { month = month.minusMonths(1) }) { Icon(Icons.Rounded.ChevronLeft, "上個月") }
+                    IconButton(onClick = { changeMonth(-1) }) { Icon(Icons.Rounded.ChevronLeft, "上個月") }
                     AnimatedContent(month, Modifier.weight(1f), transitionSpec = {
                         val dir = if (targetState > initialState) 1 else -1
                         (slideInHorizontally { it * dir / 2 } + fadeIn()) togetherWith (slideOutHorizontally { -it * dir / 2 } + fadeOut())
                     }, label = "month") { m ->
-                        Text("${m.year} 年 ${m.monthValue} 月", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .semantics { contentDescription = "跳到指定日期" }
+                            .bouncyClick { chooseDate = true }.padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${m.year} 年 ${m.monthValue} 月", style = MaterialTheme.typography.titleLarge,
+                                textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false))
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp))
+                        }
                     }
-                    IconButton(onClick = { month = month.plusMonths(1) }) { Icon(Icons.Rounded.ChevronRight, "下個月") }
+                    IconButton(onClick = { changeMonth(1) }) { Icon(Icons.Rounded.ChevronRight, "下個月") }
                 }
                 Row { listOf("日", "一", "二", "三", "四", "五", "六").forEach { Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                 val first = month.atDay(1)
@@ -155,20 +208,23 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
                                 phase = phase, event = eventsByDay[d] != null, ann = annByDay[d] != null,
                                 milestone = s.togetherSince?.let { Dates.isMilestone(Dates.daysTogether(it, d)) } == true,
                                 journal = journal[d], calorie = calorieMark(s, d),
-                            ) { selected = d; if (d.month != month.month) month = YearMonth.from(d) }
+                            ) { select(d) }
                         }
                     }
                 }
                 Legend(showCycle)
             }
         }
-        item { DayPanel(s, vm, selected, eventsByDay[selected].orEmpty(), annByDay[selected].orEmpty().map { it.title to it.kind }, showCycle, sheet) }
+        if (failed) item {
+            SoftButton("這個月的約會載入失敗，點此重試", Modifier.fillMaxWidth()) { retry++ }
+        }
+        item { DayPanel(s, vm, selected, eventsByDay[selected].orEmpty(), annByDay[selected].orEmpty().map { it.title to it.kind }, showCycle, sheet, onMap) }
         item { DayJournal(s, vm, selected, sheet) }
         item { CalorieCard(s, vm, selected, sheet) }
         val upcoming = s.events.filter { !it.localDate.isBefore(today) && it.status != "cancelled" }.sortedBy { it.start }
         item { SectionTitle("接下來的約會", trailing = "${upcoming.size} 個") }
         if (upcoming.isEmpty()) item { CuteCard { EmptyState("還沒有約會，約一下吧", "🗓️") } }
-        items(upcoming, key = { it.id }) { e -> EventRow(s, vm, e, withDate = true) { sheet(SheetSpec.EventEdit(e.id, e.localDate)) } }
+        items(upcoming, key = { it.id }) { e -> EventRow(s, vm, e, onMap, withDate = true) { sheet(SheetSpec.EventEdit(e.id, e.localDate)) } }
     }
 }
 
@@ -273,7 +329,7 @@ private fun LegendItem(text: String, swatch: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DayPanel(s: AppState, vm: AppViewModel, d: LocalDate, events: List<DateEvent>, anns: List<Pair<String, String>>, showCycle: Boolean, sheet: (SheetSpec) -> Unit) {
+private fun DayPanel(s: AppState, vm: AppViewModel, d: LocalDate, events: List<DateEvent>, anns: List<Pair<String, String>>, showCycle: Boolean, sheet: (SheetSpec) -> Unit, onMap: ((String, String?) -> Unit)?) {
     val today = LocalDate.now()
     CuteCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +338,7 @@ private fun DayPanel(s: AppState, vm: AppViewModel, d: LocalDate, events: List<D
         }
         anns.forEach { (title, kind) -> Line(if (kind == "birthday") "🎂" else "💝", title, "紀念日 · 兩個人都會收到提醒") }
         s.togetherSince?.let { since -> val n = Dates.daysTogether(since, d); if (Dates.isMilestone(n)) Line("✨", "在一起第 $n 天", "里程碑") }
-        events.forEach { e -> EventRow(s, vm, e, withDate = false) { sheet(SheetSpec.EventEdit(e.id, e.localDate)) } }
+        events.forEach { e -> EventRow(s, vm, e, onMap, withDate = false) { sheet(SheetSpec.EventEdit(e.id, e.localDate)) } }
         if (showCycle) {
             val ph = Cycle.dayPhase(d, s.cyclePeriods, s.cycleSettings, today)
             if (ph.phase != null) {
@@ -305,8 +361,9 @@ private fun Line(emoji: String, title: String, sub: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EventRow(s: AppState, vm: AppViewModel, e: DateEvent, withDate: Boolean, onClick: () -> Unit) {
+private fun EventRow(s: AppState, vm: AppViewModel, e: DateEvent, onMap: ((String, String?) -> Unit)?, withDate: Boolean, onClick: () -> Unit) {
     val mine = e.createdBy == s.myId
+    val address = s.eventLocation(e)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Cute.colors.card).bouncyClick(onClick = onClick).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -327,9 +384,21 @@ private fun EventRow(s: AppState, vm: AppViewModel, e: DateEvent, withDate: Bool
                 }
                 // 日期、時間、地點、備註：放不下就換行，不要把時間切掉；備註太長才會「…」（點進去看得到全部）
                 TidyText(
-                    listOfNotNull(if (withDate) Fmt.dayLabel(e.localDate) else null, Fmt.time(e.start), e.locationText, e.note).joinToString(" · "),
+                    listOfNotNull(if (withDate) Fmt.dayLabel(e.localDate) else null, Fmt.time(e.start), address.takeIf { onMap == null }, e.note).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (onMap != null && !address.isNullOrEmpty()) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f))
+                .semantics { contentDescription = "在地圖查看$address" }
+                .bouncyClick { onMap(address, e.placeId) }.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.LocationOn, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                TidyText(address, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("看地圖", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
         if (invited) {
@@ -344,17 +413,35 @@ private fun EventRow(s: AppState, vm: AppViewModel, e: DateEvent, withDate: Bool
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EventSheet(s: AppState, vm: AppViewModel, id: String?, date: LocalDate, close: () -> Unit) {
+fun EventSheet(
+    s: AppState, vm: AppViewModel, id: String?, date: LocalDate,
+    initialPlace: String = "", initialPlaceId: String? = null,
+    onSaved: (LocalDate) -> Unit = {}, close: () -> Unit,
+) {
     val e = id?.let { x -> s.events.firstOrNull { it.id == x } }
+    if (id != null && e == null) {
+        LaunchedEffect(id) { vm.toast("這個約會已不存在"); close() }
+        return
+    }
     val zone = ZoneId.systemDefault()
     val start = e?.start?.atZone(zone)
-    var title by remember { mutableStateOf(e?.title ?: "") }
-    var day by remember { mutableStateOf((start?.toLocalDate() ?: date).toString()) }
-    var time by remember { mutableStateOf(start?.toLocalTime() ?: LocalTime.of(19, 0)) }
-    var place by remember { mutableStateOf(e?.locationText ?: "") }
-    var note by remember { mutableStateOf(e?.note ?: "") }
-    var remind by remember { mutableStateOf(e?.remindMinutes?.firstOrNull() ?: 60) }
+    val startDay = (start?.toLocalDate() ?: date).toString()
+    val startTime = start?.toLocalTime() ?: LocalTime.of(19, 0)
+    val originalId = e?.placeId ?: initialPlaceId
+    val originalPlace = remember { e?.let { s.eventLocation(it) } ?: initialPlace }
+    val originalReminder = e?.remindMinutes?.firstOrNull() ?: 60
+    var title by rememberSaveable { mutableStateOf(e?.title.orEmpty()) }
+    var day by rememberSaveable { mutableStateOf(startDay) }
+    var time by rememberSaveable { mutableStateOf(startTime) }
+    var place by rememberSaveable { mutableStateOf(originalPlace) }
+    var placeId by rememberSaveable { mutableStateOf(originalId) }
+    var note by rememberSaveable { mutableStateOf(e?.note.orEmpty()) }
+    var remind by rememberSaveable { mutableStateOf(originalReminder) }
     var pickTime by remember { mutableStateOf(false) }
+    var showPlaces by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    SheetDraftGuard(title != e?.title.orEmpty() || day != startDay || time != startTime ||
+        place != originalPlace || placeId != originalId || note != e?.note.orEmpty() || remind != originalReminder)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (e == null) "約 ${s.partnerName}" else "編輯約會", style = MaterialTheme.typography.titleLarge)
         CuteField(title, { title = it.take(40) }, "要做什麼", placeholder = "例如：吃火鍋、看夜景")
@@ -371,10 +458,19 @@ fun EventSheet(s: AppState, vm: AppViewModel, id: String?, date: LocalDate, clos
                 Text("%02d:%02d".format(time.hour, time.minute), style = MaterialTheme.typography.titleMedium)
             }
         }
-        CuteField(place, { place = it.take(40) }, "地點", placeholder = "選一個標點或自己輸入")
+        CuteField(place, { place = it.take(40); placeId = null }, "地點", placeholder = "選一個標點或自己輸入")
         // 小膠囊放不下就換到下一行，不要被擠成一字一行
         if (s.places.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            s.places.take(3).forEach { p -> ChoiceChip(p.name, place == p.name, placeEmoji(p.icon)) { place = p.name } }
+            val choices = if (showPlaces) s.places else s.places.take(3)
+            choices.forEach { p ->
+                ChoiceChip(p.name, if (placeId == null) place == p.name else placeId == p.id, placeEmoji(p.icon)) {
+                    place = p.name
+                    placeId = p.id
+                }
+            }
+            if (s.places.size > 3) TextButton(onClick = { showPlaces = !showPlaces }) {
+                Text(if (showPlaces) "收合" else "全部標點")
+            }
         }
         CuteField(note, { note = it.take(100) }, "備註（選填）")
         Text("提醒", style = MaterialTheme.typography.labelLarge)
@@ -382,15 +478,26 @@ fun EventSheet(s: AppState, vm: AppViewModel, id: String?, date: LocalDate, clos
             listOf(30 to "30 分鐘前", 60 to "1 小時前", 1440 to "前一天").forEach { (m, l) -> ChoiceChip(l, remind == m) { remind = m } }
         }
         CuteButton(if (e == null) "送出邀請" else "儲存", Modifier.fillMaxWidth(), enabled = title.isNotBlank() && !vm.busy) {
-            val instant = LocalDateTime.of(LocalDate.parse(day), time).atZone(zone).toInstant()
+            val chosenDay = LocalDate.parse(day)
+            val instant = LocalDateTime.of(chosenDay, time).atZone(zone).toInstant()
+            val linked = s.places.firstOrNull { it.id == placeId }
             val body = buildJsonObject {
                 put("title", title.trim()); put("startsAt", instant.toString())
-                put("locationText", place.trim()); put("note", note.trim())
+                put("placeId", linked?.id)
+                put("locationText", linked?.name ?: place.trim())
+                put("note", note.trim())
                 putJsonArray("remindMinutes") { add(JsonPrimitive(remind)) }
             }
-            vm.act(if (e == null) "已送出邀請，等 ${s.partnerName} 回覆" else "已更新", hearts = e == null, onDone = close) { it.saveEvent(id, body) }
+            vm.act(if (e == null) "已送出邀請，等 ${s.partnerName} 回覆" else "已更新", hearts = e == null,
+                onDone = { onSaved(chosenDay); close() }) { it.saveEvent(id, body) }
         }
-        if (e != null && e.createdBy == s.myId) SoftButton("刪除約會", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { vm.act("已刪除", onDone = close) { it.deleteEvent(e.id) } }
+        if (e != null && e.createdBy == s.myId) {
+            SoftButton("刪除約會", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { deleting = true }
+            if (deleting) ConfirmRemoval("約會", e.title, { deleting = false }) {
+                deleting = false
+                vm.act("已刪除", onDone = close) { it.deleteEvent(e.id) }
+            }
+        }
         Text("${s.partnerName} 答應後，兩個人都會在約會前收到提醒。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (pickTime) TimePickerPopup(time, { pickTime = false }) { time = it; pickTime = false }
@@ -497,7 +604,8 @@ private fun fullDay(d: LocalDate) = "${d.year}/${d.monthValue}/${d.dayOfMonth}�
 @Composable
 fun DatePickerPopup(value: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val initial = Fmt.parseDate(value) ?: LocalDate.now()
-    val state = rememberDatePickerState(initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+    val state = rememberDatePickerState(initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = minOf(initial.year, 1900)..maxOf(initial.year, 2100))
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -527,4 +635,3 @@ fun TimePickerPopup(value: LocalTime, onDismiss: () -> Unit, onPick: (LocalTime)
         }
     }
 }
-

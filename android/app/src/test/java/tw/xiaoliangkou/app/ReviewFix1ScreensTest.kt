@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -116,7 +117,7 @@ class ReviewFix1ScreensTest {
         live()
         val messages = mutableListOf<String>()
         scope.launch(Dispatchers.Unconfined) { vm.messages.collect { messages += it } }
-        compose.setContent { XlkTheme { AccountScreen(vm.state.value.copy(schemaOutdated = true), vm) {} } }
+        compose.setContent { XlkTheme { AccountScreen(vm.state.collectAsState().value.copy(schemaOutdated = true), vm) {} } }
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
         compose.waitUntil(10_000) { messages.isNotEmpty() }
@@ -148,7 +149,7 @@ class ReviewFix1ScreensTest {
 
     @Test fun demoConsolePlaysDiaryAndMemo() {
         val before = live()
-        compose.setContent { XlkTheme { DemoConsole(vm.state.value, vm) {} } }
+        compose.setContent { XlkTheme { DemoConsole(vm.state.collectAsState().value, vm) {} } }
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithText("記錄今天的生活").performScrollTo().performClick()
         compose.onNodeWithText("新增共同備忘錄").performScrollTo().performClick()

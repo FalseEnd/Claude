@@ -52,10 +52,16 @@ object MorningWeather {
             return
         }
         val at = nextAt(now, minutes).toInstant().toEpochMilli()
-        runCatching {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        // 有些手機會在檢查權限後收回精準鬧鐘的授權，仍要排入一般提醒。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                return
+            } catch (_: SecurityException) {
+                // 改由系統選擇省電時段。
+            }
         }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     /** 抓兩邊的天氣、發通知；回傳一句結果（「現在試試看」跳出來的） */
@@ -67,9 +73,10 @@ object MorningWeather {
         val st = repo.state.value
         if (!c.notifier.canPost()) return "通知權限還沒打開"
 
-        val mine = st.myLocation?.let { it.lat to it.lng }
+        val mine = st.myLocation?.takeIf { it.valid && (st.demo ||
+            (it.recent(seconds = MY_LOCATION_MAX_AGE_MS / 1000) && Locator.status(context) == Locator.Status.OK)) }
+            ?.let { it.lat to it.lng }
             ?: Locator.lastKnown(context, MY_LOCATION_MAX_AGE_MS)?.let { it.latitude to it.longitude }
-        val partner = if (st.paired) partnerSpot(st).first else null
         var problem: String? = null
         suspend fun fetch(spot: Pair<Double, Double>?): WeatherNow? = spot?.let { (lat, lng) ->
             try {
@@ -85,7 +92,11 @@ object MorningWeather {
             }
         }
         val mw = fetch(mine)
-        val pw = fetch(partner?.let { it.lat to it.lng })
+        fun samePair() = c.repo.value === repo && repo.state.value.couple?.id == st.couple?.id
+        if (!samePair()) return "帳號或配對已變更"
+        val partner = partnerSpot(repo.state.value).first
+        val pw = fetch(partner?.let { it.lat to it.lng })?.takeIf { repo.state.value.sharedLocation != null }
+        if (!samePair()) return "帳號或配對已變更"
         val m = Weather.morning(mw, pw, st.partnerName)
             ?: return problem ?: "還不知道兩邊的位置：打開定位或請對方分享位置"
         val remind = pw?.let { Weather.advice(it) }?.let { a -> StatusActionReceiver.weatherReminder(context, reminderKindFor(st, a), Weather.reminder(a)) }

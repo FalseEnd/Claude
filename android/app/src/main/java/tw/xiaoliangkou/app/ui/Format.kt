@@ -18,11 +18,16 @@ import java.util.Locale
 object Fmt {
     private val zone get() = ZoneId.systemDefault()
     private val num = NumberFormat.getIntegerInstance(Locale.TAIWAN)
+    private val currency = NumberFormat.getNumberInstance(Locale.TAIWAN).apply { minimumFractionDigits = 2; maximumFractionDigits = 2 }
     private val hm = DateTimeFormatter.ofPattern("HH:mm")
     private val week = listOf("一", "二", "三", "四", "五", "六", "日")
 
-    fun money(v: Double?) = if (v == null) "NT$ ???" else "NT$" + num.format(Math.round(v))
-    fun int(v: Int) = num.format(v)
+    fun money(v: Double?) = when {
+        v == null -> "NT$ ???"
+        kotlin.math.abs(v - Math.round(v)) < 0.005 -> "NT$" + synchronized(num) { num.format(Math.round(v)) }
+        else -> "NT$" + synchronized(currency) { currency.format(v) }
+    }
+    fun int(v: Int) = synchronized(num) { num.format(v) }
     fun time(i: Instant): String = hm.format(i.atZone(zone))
     fun weekday(d: LocalDate) = "週" + week[d.dayOfWeek.value - 1]
     fun md(d: LocalDate) = "${d.monthValue}/${d.dayOfMonth}"

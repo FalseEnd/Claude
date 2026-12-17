@@ -70,7 +70,7 @@ class Api(private val rest: RestService, private val storage: StorageService? = 
     suspend fun updateAnniversary(id: String, body: JsonObject): Anniversary = call("app_update_anniversary", body.with("id", id))
     suspend fun deleteAnniversary(id: String): JsonObject = call("app_delete_anniversary", idBody(id))
 
-    suspend fun events(): List<DateEvent> = call("app_events")
+    suspend fun events(from: String? = null, to: String? = null): List<DateEvent> = call("app_events", range(from, to))
     suspend fun createEvent(body: JsonObject): DateEvent = call("app_create_event", body)
     suspend fun updateEvent(id: String, body: JsonObject): DateEvent = call("app_update_event", body.with("id", id))
     suspend fun answerEvent(id: String, body: JsonObject): DateEvent = call("app_answer_event", body.with("id", id))

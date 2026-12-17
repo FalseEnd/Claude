@@ -19,7 +19,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -260,6 +266,22 @@ class ScreensTest {
     @Test fun mood() = shot("09_mood") { MoodScreen(s, vm) {} }
     @Test fun cycle() = shot("10_cycle") { CycleScreen(s, vm, {}, {}) }
     @Test fun anniversaries() = shot("11_anniversaries") { AnniversaryScreen(s, vm, {}, {}) }
+    @Test fun moreSearchFiltersByActionAndKeepsAccountControlsOutOfDemo() {
+        val routes = mutableListOf<String>()
+        compose.setContent { XlkTheme { MoreScreen(s, vm) { routes += it } } }
+        compose.onNodeWithContentDescription("搜尋功能").performClick()
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("散步")
+        compose.onNodeWithText("我們的寵物").performClick()
+        org.junit.Assert.assertEquals(listOf("pet"), routes)
+        compose.onNodeWithText("通知設定").assertDoesNotExist()
+        compose.onNodeWithContentDescription("清除搜尋").performClick()
+        input.performTextInput("Supabase")
+        compose.onNodeWithText("找不到符合的功能").assertExists()
+        compose.onNodeWithText("查看所有功能").performClick()
+        compose.onNodeWithContentDescription("設定頭像").assertExists()
+    }
+
     @Test fun more() = shot("12_more") { MoreScreen(s, vm) {} }
     @Test fun privacy() = shot("13_privacy") { PrivacyScreen(s, vm) {} }
     @Test fun history() = shot("14_history") { HistoryScreen(s, vm) {} }
@@ -319,7 +341,11 @@ class ScreensTest {
             book.handle(tw.xiaoliangkou.app.core.PaymentParser.LINE_APP, notice("LINE錢包", "付款 NT$ 24 付款完成。 商店名稱 OK超商 付款後餘額 NT$ 111"), System.currentTimeMillis() - 120_000)
         }
         sheet("35_sheet_parse_test") { tw.xiaoliangkou.app.ui.screens.ParseTestSheet(vm) {} }
+        compose.onNodeWithText("範例").performClick()
         compose.onNodeWithText("OK超商").assertExists()
+        compose.onNodeWithText("紀錄").performClick()
+        compose.onNodeWithText("最近的通知").assertExists()
+        compose.onNodeWithText("儲值", substring = true).assertExists()
     }
 
     /** 通知設定：常駐通知顯示對方狀態的開關、項目與預覽（對方是表情頭像） */
@@ -335,6 +361,7 @@ class ScreensTest {
         var asked: String? = null
         var opened: SheetSpec? = null
         shot("27_map_search") { MapScreen(s, vm, { opened = it }) { q, _ -> asked = q; hits } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("台北101")
         field.performImeAction()
@@ -389,6 +416,7 @@ class ScreensTest {
     @Test fun mapSearchMessages() {
         var fail = false
         shot("29_map_search_empty") { MapScreen(s, vm, {}) { _, _ -> if (fail) throw java.io.IOException("offline") else emptyList() } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("asdfghjkl")
         field.performImeAction()
@@ -396,9 +424,25 @@ class ScreensTest {
         compose.onNodeWithText("找不到「asdfghjkl」，試試加上縣市或路名").assertExists()
         compose.onRoot().captureRoboImage("build/screens/29_map_search_empty.png")
         fail = true
-        field.performImeAction()
+        compose.onNodeWithText("搜尋").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithText("搜尋失敗，請確認網路連線").assertExists()
+    }
+
+    @Config(qualifiers = "zh-rTW-w360dp-h720dp-xhdpi")
+    @Test fun reselectingHomeReturnsToThePetsWithoutOpeningAnotherPage() {
+        val app = RuntimeEnvironment.getApplication() as XlkApp
+        app.container.startDemo()
+        compose.setContent { XlkTheme { tw.xiaoliangkou.app.ui.XlkRoot(vm, null) {} } }
+        compose.waitUntil(10_000) { vm.prefs.value != null && vm.state.value.loaded }
+        compose.mainClock.advanceTimeBy(1800)
+        compose.onNodeWithText("寵物").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        compose.onNodeWithText("寵物").assertIsNotDisplayed()
+        compose.onNodeWithText("首頁").assertIsSelected().performClick()
+        compose.mainClock.advanceTimeBy(1200)
+        compose.onNodeWithText("寵物").assertIsDisplayed()
+        compose.onNodeWithText("首頁").assertIsSelected()
     }
 
     /** 整個 App（示範模式）：底部分頁、導覽、地圖 */

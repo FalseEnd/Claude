@@ -72,10 +72,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.app.NotificationManagerCompat
+import tw.xiaoliangkou.app.service.PaymentListener
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -83,6 +81,7 @@ import tw.xiaoliangkou.app.data.AppState
 import tw.xiaoliangkou.app.data.InviteLink
 import tw.xiaoliangkou.app.data.Supabase
 import tw.xiaoliangkou.app.service.NearbyRadar
+import tw.xiaoliangkou.app.service.Locator
 import tw.xiaoliangkou.app.service.ShareService
 import tw.xiaoliangkou.app.ui.AppViewModel
 import tw.xiaoliangkou.app.ui.components.CoupleCats
@@ -100,6 +99,7 @@ import tw.xiaoliangkou.app.ui.components.SoftButton
 import tw.xiaoliangkou.app.ui.components.TidyText
 import tw.xiaoliangkou.app.ui.components.ToggleRow
 import tw.xiaoliangkou.app.ui.components.bouncyClick
+import tw.xiaoliangkou.app.ui.components.openAppSettings
 import tw.xiaoliangkou.app.ui.theme.Cute
 import java.time.LocalDate
 
@@ -477,37 +477,65 @@ private fun granted(context: Context, p: String) = ContextCompat.checkSelfPermis
 fun PermissionsScreen(vm: AppViewModel, back: (() -> Unit)?, done: (() -> Unit)?) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
-    val refresh: (Any?) -> Unit = { tick++; ShareService.start(context) }
+    ObserveLocationSettings { tick++ }
+    val refresh: (Any?) -> Unit = { tick++; if (vm.demo == null) ShareService.start(context) }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), refresh)
-    val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions(), refresh)
+    var locationBlocked by rememberSaveable { mutableStateOf(false) }
+    val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        locationBlocked = context.locationNeedsSettings()
+        refresh(result)
+    }
     val background = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), refresh)
     val activity = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), refresh)
     val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions(), refresh)
 
     @Suppress("UNUSED_VARIABLE") val t = tick
     val hasNotif = Build.VERSION.SDK_INT < 33 || granted(context, Manifest.permission.POST_NOTIFICATIONS)
-    val hasLoc = granted(context, Manifest.permission.ACCESS_FINE_LOCATION) || granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    val hasLoc = Locator.hasPermission(context)
+    val fine = Locator.hasFine(context)
+    val switchOn = Locator.isEnabled(context)
     val hasBg = Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    LaunchedEffect(hasLoc, switchOn, fine, hasBg) {
+        if (hasLoc && switchOn && vm.demo == null && vm.repo.value?.state?.value?.mySharing?.locationLive == true)
+            ShareService.start(context)
+    }
     val hasBattery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
-    val hasListener = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    val hasListener = PaymentListener.granted(context)
     val hasActivity = Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACTIVITY_RECOGNITION)
     val hasNearby = NearbyRadar.hasPermission(context)
 
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { ScreenHeader("權限與背景執行", onBack = back) }
-        item { Text("小倆口要在背景工作，才能即時收到抱抱、分享位置。一個一個打開吧：", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("依照想用的功能選擇權限。允許定位後，是否分享給對方仍由「分享與隱私」決定。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item {
             Step("🔔", "通知", "收到抱抱、抵達、約會提醒", hasNotif) { if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
         item {
-            Step("📍", "位置", "分享位置、判斷有沒有進出標點", hasLoc) {
-                location.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            val detail = when {
+                hasLoc && !fine -> "已允許概略位置，誤差可能較大"
+                !hasLoc && locationBlocked -> "請在應用程式設定的「權限 › 位置」選擇允許"
+                else -> "查看地圖、當地天氣與標點"
+            }
+            Step("📍", "位置", detail, hasLoc, action = if (locationBlocked) "前往設定" else "開啟") {
+                if (locationBlocked) openAppSettings(context)
+                else location.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }
+        }
+        if (hasLoc && !switchOn) item {
+            Step("📡", "手機定位開關", "已授權，但系統定位尚未開啟", false) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                    .onFailure { vm.toast("請在系統設定打開定位") }
+            }
+        }
+        if (hasLoc && !fine) item {
+            Step("📍", "精確位置（選用）", "較小的標點需要更準確的位置，可在「權限 › 位置」調整", false) {
+                openAppSettings(context)
             }
         }
         if (Build.VERSION.SDK_INT >= 29) item {
-            Step("🌙", "位置：一律允許", "手機放口袋時也能判斷抵達、離開（會打開設定頁，請選「一律允許」）", hasBg, enabled = hasLoc) {
-                background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            Step("🌙", "背景位置（選用）", "需要鎖定螢幕時偵測抵達或離開，再到「權限 › 位置」選取「一律允許」。", hasBg, enabled = hasLoc) {
+                if (Build.VERSION.SDK_INT >= 30) openAppSettings(context)
+                else background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             }
         }
         item {
@@ -518,8 +546,8 @@ fun PermissionsScreen(vm: AppViewModel, back: (() -> Unit)?, done: (() -> Unit)?
             }
         }
         item {
-            Step("🤖", "自動記帳（選用）", "讀取 LINE Pay、街口、銀行的付款通知。打開設定後找到「小倆口自動記帳」", hasListener) {
-                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            Step("🤖", "自動記帳（選用）", "辨識支付錢包、超商和銀行的消費通知。請在設定找到「小倆口自動記帳」", hasListener) {
+                openPaymentAccess(context)
             }
         }
         if (Build.VERSION.SDK_INT >= 29) item {
@@ -534,7 +562,7 @@ fun PermissionsScreen(vm: AppViewModel, back: (() -> Unit)?, done: (() -> Unit)?
 }
 
 @Composable
-private fun Step(emoji: String, title: String, desc: String, ok: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Step(emoji: String, title: String, desc: String, ok: Boolean, enabled: Boolean = true, action: String = "開啟", onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (ok) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f) else Cute.colors.card)
             .bouncyClick(enabled = enabled && !ok, onClick = onClick).padding(14.dp),
@@ -546,7 +574,7 @@ private fun Step(emoji: String, title: String, desc: String, ok: Boolean, enable
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TidyText(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 if (ok) IllustratedIcon("✅", Modifier.size(24.dp), "已完成")
-                else Pill(if (enabled) "開啟" else "先開位置", if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                else Pill(if (enabled) action else "先開位置", if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TidyText(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

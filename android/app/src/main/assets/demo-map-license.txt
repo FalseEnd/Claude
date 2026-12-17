@@ -1,0 +1,16 @@
+Taipei demo map (res/raw/demo_taipei.bin)
+
+OpenFreeMap https://openfreemap.org/
+© OpenMapTiles https://openmaptiles.org/ (schema, CC BY 4.0)
+© OpenStreetMap contributors https://www.openstreetmap.org/copyright
+
+The extracted geographical database in demo_taipei.bin is available under
+the Open Database License (ODbL) 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+
+This small sample contains road, land, water and label geometry from four
+OpenFreeMap vector tiles at zoom 13, x 6861–6862, y 3506–3507. The source
+snapshot was https://tiles.openfreemap.org/planet/20261214_190122_pt/ .
+The modified database is included unencrypted in the APK. The selection
+and conversion steps and binary format are in android/tools/demo-map.mjs
+in the source tree. This license concerns the extracted map data only.

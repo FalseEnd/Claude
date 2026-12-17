@@ -1,6 +1,5 @@
 package tw.xiaoliangkou.app.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,33 +13,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.delay
-import tw.xiaoliangkou.app.R
-import tw.xiaoliangkou.app.core.Pet
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.delay
+import tw.xiaoliangkou.app.core.Pet
 
 /** 耳朵：立耳（柴犬）、垂耳（黃金）、半立摺耳（邊牧、雪納瑞）、蝙蝠耳（法鬥） */
 internal enum class DogEar { PRICK, FLOP, FOLD, BAT }
@@ -129,161 +121,175 @@ internal fun dogLook(coat: String?, coat2: String?): DogLook {
     )
 }
 
-private val PROP_FOODS = setOf("kibble", "can", "jerky")
-
-/**
- * 狗狗：側面站著、臉朝著你，會搖尾巴。[coat2] 是混到的另一種（純種是 null）。
- * 用法和 [PetCat] 一樣：[prop] 是照顧時拿出來的東西（碗、球、飛盤、牽繩、手、泡泡、梳子），[bounce] 每變一次就再做一次動作；
- * [autonomous] 時閒著會歪頭；[animated] 是 false 時完全靜止（品種清單用）
- */
+/** Play a single ordered sequence, including the wind-down of an interrupted action. */
 @Composable
 fun PetDog(
     coat: String, coat2: String?, stage: Int, face: CatFace, modifier: Modifier = Modifier, prop: String? = null, bounce: Int = 0,
-    animated: Boolean = true, autonomous: Boolean = false,
+    animated: Boolean = true, autonomous: Boolean = false, onActionFinished: (Int) -> Unit = {},
 ) {
+    val resources = LocalContext.current.resources
     val look = remember(coat, coat2) { dogLook(coat, coat2) }
     val label = Pet.breedLabel(coat, coat2)
-    val resources = androidx.compose.ui.platform.LocalContext.current.resources
-    val painting = when {
-        face == CatFace.SLEEPING && prop == null -> DogPainting.SLEEP
-        animated && prop in PROP_FOODS -> DogPainting.MEAL
-        else -> DogPainting.STAND
-    }
-    val portrait = remember(resources, coat, coat2, painting) {
-        PaintedDog(resources, coat, coat2, look, painting)
-    }
-    val hand = if (prop == "pet") ImageBitmap.imageResource(R.drawable.petting_hand) else null
+    val standing = remember(resources, coat, coat2) { PaintedDog(resources, coat, coat2, look, DogPainting.STAND) }
+    val asleep = face == CatFace.SLEEPING && prop == null
     if (!animated) {
+        val sleeper = if (asleep) remember(resources, coat, coat2) {
+            PaintedDog(resources, coat, coat2, look, DogPainting.SLEEP)
+        } else null
+        val frames = listOfNotNull(standing, sleeper)
         Canvas(modifier.semantics { contentDescription = "$label，${face.dogText()}" }) {
-            drawDog(portrait, stage, face, null, 0f, .25f, .25f, 0f, null)
+            drawDog(frames, stage, face, DogPose(reach = if (asleep) 1f else 0f), null,
+                time = 0f, strength = 1f, breathe = .25f, wag = 0f, blink = 0f, tool = null, stroke = null)
         }
         return
     }
-    var idle by remember(coat, coat2, prop, bounce, face, autonomous) { mutableStateOf(false) }
-    LaunchedEffect(coat, coat2, prop, bounce, face, autonomous) {
-        if (autonomous && prop == null && face != CatFace.SLEEPING) {
-            while (true) {
-                delay(Random.nextLong(4500, 8500))
-                idle = true
-                delay(MOTION_MS.toLong())
-                idle = false
+    LaunchedEffect(standing, autonomous) {
+        if (autonomous) {
+            delay(250)
+            standing.warm(resources)
+        }
+    }
+    var idle by remember(coat, coat2, prop, bounce, face, autonomous) { mutableStateOf(DogMotion.REST) }
+    var nextIdle by remember(coat, coat2) { mutableStateOf(DogMotion.LISTEN) }
+    LaunchedEffect(coat, coat2, prop, bounce, face, autonomous, idle) {
+        if (autonomous && prop == null && !asleep && idle == DogMotion.REST) {
+            delay(Random.nextLong(4800, 9000))
+            idle = nextIdle
+            nextIdle = when (nextIdle) {
+                DogMotion.LISTEN -> DogMotion.BOW
+                DogMotion.BOW -> DogMotion.SNIFF
+                else -> DogMotion.LISTEN
             }
         }
     }
-    val action = prop ?: if (idle) "tilt" else null
-    val progress = remember(action, bounce) { Animatable(0f) }
-    LaunchedEffect(progress) {
-        if (action != null) progress.animateTo(1f, tween(MOTION_MS, easing = LinearEasing))
+    val motion = if (idle != DogMotion.REST && prop == null && !asleep) idle else DogMotion.forProp(prop, face)
+    val request = DogAction(motion, prop, bounce)
+    val stroke = LocalFurStroke.current
+    val playing = rememberPerformance<DogAction, DogPlayback>(
+        identity = coat to coat2, request = request,
+        create = { next, previous ->
+            DogPlayback(next, previous?.pose()?.x ?: 0f, initiallyAsleep = previous == null && next.motion == DogMotion.SLEEP, stroke = stroke)
+        },
+    ) { finished ->
+        if (finished.prop != null) onActionFinished(finished.sequence)
+        else if (finished.motion != DogMotion.REST) idle = DogMotion.REST
     }
-    val excited = face == CatFace.HAPPY || face == CatFace.PURRING || face == CatFace.PLAYING || prop != null
+    val action = playing.action
+    TrackReaction(action.prop, action.sequence, playing.progress.asState())
+    val frames = remember(standing, action.motion) {
+        val poses = when (action.motion) {
+            DogMotion.SLEEP -> listOf(DogPainting.SLEEP)
+            DogMotion.SNIFF, DogMotion.MEAL -> listOf(DogPainting.EXTEND, DogPainting.MEAL)
+            DogMotion.BOW -> listOf(DogPainting.BOW)
+            DogMotion.BALL, DogMotion.FRISBEE -> listOf(DogPainting.BOUND, DogPainting.LEAP)
+            else -> emptyList()
+        }
+        listOf(standing) + poses.map { PaintedDog(resources, coat, coat2, look, it) }
+    }
+    val tool = rememberCareTool(action.prop)
     val transition = rememberInfiniteTransition(label = "dog")
-    val breathe by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(if (face == CatFace.SLEEPING) 3400 else 2400, easing = LinearEasing)), label = "breathe",
-    )
-    val wag by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(if (excited) 380 else 1300, easing = LinearEasing)), label = "wag")
+    val breathe by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "breath")
+    val wag by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "tail")
     val blink by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(5300, easing = LinearEasing)), label = "blink")
-    val description = when (action) {
-        null -> face.dogText()
-        "tilt" -> "歪著頭看你"
-        "walk" -> "開心地散步"
-        "ball" -> "追著球跑"
-        "frisbee" -> "跳起來接飛盤"
-        else -> face.dogText()
+    val description = if (motion == DogMotion.REST) face.dogText() else motion.description
+    val currentFace = when {
+        action.motion == DogMotion.SLEEP -> CatFace.SLEEPING
+        action.prop != null -> catFaceFor(action.prop) ?: CatFace.OK
+        request != action -> CatFace.OK
+        else -> face
     }
     Canvas(modifier.semantics { contentDescription = "$label，$description" }) {
-        drawDog(portrait, stage, face, action, if (action == null) 0f else progress.value, breathe, wag, blink, hand)
+        clipRect(top = -size.height * .20f, bottom = size.height * 1.10f) {
+            drawDog(frames, stage, currentFace, playing.pose(), action.prop, playing.progress.value,
+                playing.strength.value, breathe, wag, blink, tool, stroke)
+        }
     }
 }
 
 private fun CatFace.dogText() = when (this) {
+    CatFace.OK -> "站著看你"
     CatFace.PURRING -> "舒服地瞇起眼睛"
     else -> description()
 }
 
-/** [t] 是這次動作的進度 0～1 */
 private fun DrawScope.drawDog(
-    dog: PaintedDog, stage: Int, face: CatFace, prop: String?, t: Float, breathe: Float, wag: Float, blink: Float, hand: ImageBitmap?,
+    frames: List<PaintedDog>, stage: Int, face: CatFace, frame: DogPose,
+    prop: String?, time: Float, strength: Float, breathe: Float, wag: Float, blink: Float,
+    tool: ImageBitmap?, stroke: FurStroke?,
 ) {
     val st = stage.coerceIn(0, 4)
-    val u = minOf(size.width, size.height) * STAGE_SCALE[st]
-    val cx = size.width / 2
+    val unit = minOf(size.width, size.height) * STAGE_SCALE[st]
+    val center = size.width / 2 + frame.x * unit
     val floor = size.height * .93f
     val breath = sin(breathe * 2 * PI).toFloat()
-    val ease = sin(t * PI).toFloat().coerceAtLeast(0f)
-    val sleeping = face == CatFace.SLEEPING && prop == null
-    val lift = when (prop) {
-        "frisbee" -> u * .15f * sin(((t - .25f) / .5f).coerceIn(0f, 1f) * PI).toFloat()
-        "ball" -> u * .033f * abs(sin(t * 4 * PI).toFloat())
-        else -> 0f
-    }
-    val width = dog.displayWidth(u)
-    val height = dog.displayHeight(u)
-    val left = cx - width / 2 + (if (prop == "walk") u * .05f * sin(t * 2 * PI).toFloat() else 0f)
-    val top = floor - height - lift
-    val hr = minOf(width * .205f, height * .34f)
-    val phase = sin(wag * 2 * PI).toFloat()
-    drawOval(Brush.radialGradient(listOf(Color(0x32785E50), Color.Transparent),
-        center = Offset(left + width * .53f, floor), radius = width * .48f),
-        Offset(left + width * .08f, floor - u * .024f), Size(width * .84f, u * .038f))
-    dog.draw(this, left, top, width, height, face, prop, t, breath, phase, blink)
+    val excited = if (face == CatFace.HAPPY) 1f else if (prop != null) sin(time * PI).toFloat() * strength else 0f
+    val phase = sin(wag * 2 * PI).toFloat() * .46f + sin(wag * 8 * PI).toFloat() * excited * .91f
+    val standing = frames.first()
+    val sleeping = frames.last().pose == DogPainting.SLEEP
+    val close = (1f - abs(blink - .72f) / .026f).coerceAtLeast(0f)
+
+    val distance = if (frames.last().pose == DogPainting.LEAP) frame.reach + frame.extend
+        else frame.reach * frames.lastIndex
+    val index = distance.toInt().coerceIn(0, frames.lastIndex)
+    val from = frames[index]
+    val to = frames.getOrNull(index + 1)
+    val fraction = distance - index
+    val swap = fraction >= .5f && to != null
+    val dog = if (swap) checkNotNull(to) else from
+    val other = if (swap) from else to
+    val contact = (1f - frame.lift * 2f).coerceIn(.55f, 1f)
+    val span = unit * .74f * contact
+    drawOval(Color(0x3070432A).copy(alpha = .19f * contact),
+        Offset(center - span / 2, floor - unit * .033f), Size(span, unit * .055f))
+    dog.draw(this, center, floor - unit * frame.lift, unit * (1f - frame.extend * .046f),
+        other, if (swap) 1f - fraction else fraction, frame, breath, phase, close, face == CatFace.SAD)
     val head = dog.head()
-    val hx = head.x
-    val hy = head.y
-    val bx = left + width * .47f
-    val by = top + height * .55f
-    val bodyW = width * .72f
-    val bodyH = height * .45f
-    if (!sleeping && prop !in PROP_FOODS) {
+    val hr = minOf(standing.displayWidth(unit) * .207f, standing.displayHeight(unit) * .34f)
+    val visibility = 1f - distance.coerceIn(0f, 1f)
+    withOpacity(visibility) {
         accessories(dog.neck(), hr, st, below = true)
         accessories(head, hr, st, below = false)
     }
-    if (face == CatFace.DIRTY) dirt(Offset(bx, by - bodyH * .4f), bodyW * .9f, bodyH, hr)
-    // 吃東西：碗（肉乾直接放在地上）在嘴巴前面
-    if (prop in PROP_FOODS) {
-        val at = Offset(dog.nose().x, dog.nose().y + hr * .28f)
-        if (prop == "jerky") jerky(at, hr * .7f) else bowl(prop!!, at, hr * .78f, t)
+    if (face == CatFace.DIRTY) {
+        dirt(Offset(center, floor - standing.displayHeight(unit) * .57f), unit * .56f, unit * .31f, hr)
     }
-
-    // 手上、空中的東西
-    when (prop) {
-        "ball" -> {
-            val bxp = (hx + hr * 1.5f).coerceAtMost(size.width - hr * .35f)
-            val byp = floor - hr * .3f - abs(sin(t * 4 * PI).toFloat()) * u * .3f
-            tennisBall(Offset(bxp, byp), hr * .3f, t)
-        }
-        "frisbee" -> {
-            val fx = size.width * (1f - t) + hx * t
-            val fy = hy - hr * (1.5f - .3f * ease)
-            frisbee(Offset(fx.coerceIn(hr * .5f, size.width - hr * .2f), fy), hr * .5f, t)
-        }
-        "walk" -> {
-            val collar = dog.neck()
-            val handAt = Offset(size.width * .06f, size.height * .04f)
-            val leash = Path().apply {
-                moveTo(collar.x, collar.y)
-                quadraticTo((collar.x + handAt.x) / 2, (collar.y + handAt.y) / 2 + u * .12f, handAt.x, handAt.y)
+    if (prop != null) withOpacity(minOf(time / .085f, (1f - time) / .09f, 1f) * strength) {
+        when (prop) {
+            "can", "kibble", "jerky" -> {
+                val dish = Offset(center + frames.last().dishX(unit), floor + .026f * unit)
+                serveFood(prop, tool, dish, unit * .161f, frame.jaw)
             }
-            drawPath(leash, Color(0xFFE07A8A), style = Stroke(u * .018f, cap = StrokeCap.Round))
-        }
-        "pet" -> hand?.let {
-            val stroke = (1f - cos(t * 4f * PI).toFloat()) / 2f
-            val contact = minOf(t / .11f, (1f - t) / .13f).coerceIn(0f, 1f)
-            val tip = Offset(hx - hr * .35f + hr * .5f * stroke, hy - hr * .25f + hr * .15f * stroke - hr * .6f * (1f - contact))
-            val w = hr * 2.4f
-            val h = w * it.height / it.width
-            rotate(-5f + stroke * 9f, tip) {
-                drawImage(it, dstOffset = IntOffset((tip.x - w * .06f).toInt(), (tip.y - h * .94f).toInt()),
-                    dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)), alpha = contact, filterQuality = FilterQuality.High)
+            "ball", "frisbee" -> if (tool != null) fetchToy(tool, prop == "ball", dog.mouth(), unit, floor, time)
+            "walk" -> {
+                val collar = dog.neck()
+                val hand = Offset(size.width * .01f, size.height * .04f)
+                val sag = (.19f + .047f * sin(time * 8f * PI).toFloat()) * unit
+                val leash = Path().apply {
+                    moveTo(collar.x, collar.y)
+                    quadraticTo((collar.x + hand.x) * .5f, (collar.y + hand.y) * .5f + sag, hand.x, hand.y)
+                }
+                drawPath(leash, Color(0xFF4B94A7), style = Stroke(unit * .021f, cap = StrokeCap.Round))
+                drawPath(leash, Color(0xFF9FDEE4), style = Stroke(unit * .006f, cap = StrokeCap.Round))
+                drawCircle(Color(0xFFE8BA64), unit * .016f, collar)
+            }
+            "pet" -> if (tool != null) {
+                val sweep = stroke?.fraction(frame.stroke) ?: frame.stroke
+                val touch = minOf(time / .11f, (1f - time) / .13f).coerceIn(0f, 1f)
+                val tip = head + Offset(hr * (-.78f + .78f * sweep), hr * (-.44f + .17f * sweep - .65f * (1f - touch)))
+                pettingHand(tool, tip, hr * 2.36f, sweep, touch)
+            }
+            "bath" -> bubbles(head, hr, time, floor)
+            "brush" -> if (tool != null) {
+                val back = Offset(center + unit * (.112f - .26f * frame.stroke), floor - standing.displayHeight(unit) * .60f)
+                groomingBrush(tool, back, unit * .169f, frame.stroke)
             }
         }
-        "bath" -> bubbles(Offset(hx, hy), hr, t, floor)
-        "brush" -> brush(Offset(bx + bodyW * (.15f * cos(t * 4 * PI).toFloat()), by - bodyH * .45f), hr * .9f, t)
     }
-
-    if (face == CatFace.SLEEPING) {
-        zzz(Offset(hx + hr * .55f, hy - hr * .7f), hr * 1.2f, breathe)
+    if (sleeping) {
+        withOpacity(frame.reach) { zzz(head + Offset(hr * .55f, -hr * .83f), hr * 1.2f, breathe) }
     } else if (face != CatFace.OK && prop == null) {
-        moodIllustration(face, Offset((hx + hr * 1.25f).coerceAtMost(size.width - u * .09f), hy - hr * 1.05f), u * .075f, wag)
+        moodIllustration(face, Offset((head.x + hr * 1.25f).coerceAtMost(size.width - unit * .09f), head.y - hr * 1.05f),
+            unit * .075f, breathe)
     }
 }
 
@@ -334,28 +340,3 @@ private fun DrawScope.accessories(c: Offset, r: Float, stage: Int, below: Boolea
 }
 
 /** 肉乾：一根放在地上 */
-private fun DrawScope.jerky(at: Offset, r: Float) = propAt(at, r) {
-    drawOval(Color(0x30745343), Offset(-.6f, -.08f), Size(1.2f, .14f))
-    rotate(-8f, Offset(0f, -.15f)) {
-        drawRoundRect(Color(0xFF8C4A2F), Offset(-.55f, -.3f), Size(1.1f, .26f), CornerRadius(.13f))
-        drawRoundRect(Color(0xFFB4673F), Offset(-.5f, -.27f), Size(1f, .09f), CornerRadius(.05f))
-        for (i in 0..3) drawLine(Color(0xFF6E3823), Offset(-.35f + i * .22f, -.29f), Offset(-.3f + i * .22f, -.06f), .02f, StrokeCap.Round)
-    }
-}
-
-private fun DrawScope.tennisBall(c: Offset, r: Float, t: Float) {
-    drawOval(Color(0x22745343), Offset(c.x - r, size.height * .93f - r * .2f), Size(r * 2, r * .3f))
-    drawCircle(Color(0xFFD8E75A), r, c)
-    rotate(t * 720f, c) {
-        drawArc(Color.White, -60f, 120f, false, Offset(c.x - r * 1.5f, c.y - r * .8f), Size(r * 1.4f, r * 1.6f), style = Stroke(r * .14f))
-        drawArc(Color.White, 120f, 120f, false, Offset(c.x + r * .1f, c.y - r * .8f), Size(r * 1.4f, r * 1.6f), style = Stroke(r * .14f))
-    }
-}
-
-private fun DrawScope.frisbee(c: Offset, r: Float, t: Float) {
-    rotate(-10f + 20f * sin(t * 6 * PI).toFloat(), c) {
-        drawOval(Color(0xFFE88BA0), Offset(c.x - r, c.y - r * .32f), Size(r * 2, r * .64f))
-        drawOval(Color(0xFFF7B6C4), Offset(c.x - r * .7f, c.y - r * .22f), Size(r * 1.4f, r * .38f))
-        drawOval(Color(0xFFE88BA0), Offset(c.x - r * .35f, c.y - r * .11f), Size(r * .7f, r * .2f))
-    }
-}
