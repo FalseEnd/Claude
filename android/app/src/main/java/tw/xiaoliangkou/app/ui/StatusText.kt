@@ -47,14 +47,19 @@ object StatusText {
      */
     fun of(s: AppState, now: Instant = Instant.now(), live: Boolean = true): Status {
         val name = s.partnerName
-        val sharing = s.partnerSharing
-        val d = s.partnerStatus.device?.takeIf { sharing?.deviceLive == true }
-        val loc = s.partnerStatus.location?.takeIf { sharing?.locationLive == true }
+        val sharing = s.partnerSharing?.takeIf { s.paired && it.userId == s.partner?.id }
+        val pausedUntil = sharing?.pausedUntilInstant
+        val d = s.partnerStatus.device?.takeIf { sharing?.deviceLive == true && it.userId == s.partner?.id }
+        val loc = s.sharedLocation
         fun hm(i: Instant) = Fmt.time(i)
         val items = buildList {
             if (loc != null) {
                 val far = Derived.distanceText(s, "相距")?.let { " · $it" }.orEmpty()
-                add(Item(PLACE, "📍", Derived.partnerWhere(s) + far))
+                val sample = loc.point.recordedAt
+                val where = if (!live && sample != null && !loc.point.recent(now)) {
+                    "上次定位 ${Fmt.md(Fmt.localDate(sample))} ${hm(sample)}"
+                } else Derived.partnerWhere(s)
+                add(Item(PLACE, "📍", where + far))
             } else if (s.partnerNearby) {
                 // 沒分享位置，但藍牙偵測到就在身邊
                 add(Item(PLACE, "💞", "就在你身邊"))
@@ -81,9 +86,9 @@ object StatusText {
                     else -> add(Item(PHONE, "😴", "休息中 · ${hm(active)} 用過手機"))
                 }
                 when (d.network) {
-                    "wifi" -> add(Item(NETWORK, "📶", "Wi-Fi" + d.networkLabel?.let { "（$it）" }.orEmpty()))
+                    "wifi" -> add(Item(NETWORK, "📶", "Wi-Fi" + d.networkSpeed?.let { "（$it）" }.orEmpty()))
                     // 有電信就寫電信（「中華電信（約 30 Mbps）」），舊版 App 沒回報電信時寫「行動網路」
-                    "cellular" -> add(Item(NETWORK, "📶", (d.carrier ?: "行動網路") + d.networkLabel?.let { "（$it）" }.orEmpty()))
+                    "cellular" -> add(Item(NETWORK, "📶", (d.carrier ?: "行動網路") + d.networkSpeed?.let { "（$it）" }.orEmpty()))
                     "offline" -> add(Item(NETWORK, "📵", "沒有網路"))
                 }
                 d.stepsToday?.let { add(Item(STEPS, "👣", "${Fmt.int(it)} 步")) }
@@ -96,12 +101,12 @@ object StatusText {
         }.sortedBy { item -> options.indexOfFirst { it.first == item.key } }
         val note = when {
             !s.paired -> "還沒配對"
-            sharing?.paused == true -> "$name 暫停分享到 ${hm(sharing.pausedUntilInstant!!)}，時間到會自動恢復"
+            pausedUntil != null -> "$name 暫停分享到 ${hm(pausedUntil)}，時間到會自動恢復"
             sharing?.shareLocation != true && sharing?.shareDevice != true -> "$name 目前沒有分享位置和手機狀態"
             items.isEmpty() -> "還沒收到 $name 的狀態，等對方打開小倆口"
             else -> null
         }
-        val updated = listOfNotNull(d?.updatedAt?.toInstantOrNull(), loc?.updatedAt?.toInstantOrNull()).maxOrNull()
+        val updated = listOfNotNull(d?.updatedAt?.toInstantOrNull(), loc?.point?.recordedAt).maxOrNull()
         return Status(name, items, note, updated)
     }
 

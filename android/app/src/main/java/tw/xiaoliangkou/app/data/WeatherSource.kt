@@ -15,8 +15,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -28,7 +26,6 @@ import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 /** 抓不到天氣：連不上，或回了看不懂的東西 */
@@ -38,6 +35,9 @@ class WeatherException(message: String, cause: Throwable? = null) : Exception(me
 interface WeatherSource {
     /** 失敗丟 [WeatherException] */
     suspend fun now(lat: Double, lng: Double): WeatherNow
+
+    /** 使用者明確按下刷新，跳過短期快取。 */
+    suspend fun refresh(lat: Double, lng: Double): WeatherNow = now(lat, lng)
 
     /** 那裡大概是哪（「台北市大安區」），查不到是 null */
     suspend fun area(lat: Double, lng: Double): String? = null
@@ -63,7 +63,12 @@ class OpenMeteo(
 
     override suspend fun now(lat: Double, lng: Double): WeatherNow {
         val k = key(lat, lng)
-        synchronized(cache) { cache[k] }?.takeIf { clock() - it.fetchedAt < TTL_MS }?.let { return it }
+        synchronized(cache) { cache[k] }?.takeIf { clock() - it.fetchedAt in 0 until TTL_MS }?.let { return it }
+        return refresh(lat, lng)
+    }
+
+    override suspend fun refresh(lat: Double, lng: Double): WeatherNow {
+        val k = key(lat, lng)
         val w = coroutineScope {
             val air = async {
                 try {
@@ -78,7 +83,9 @@ class OpenMeteo(
             val a = air.await()
             forecast.copy(aqi = a?.first, pm25 = a?.second)
         }
-        synchronized(cache) { cache[k] = w }
+        synchronized(cache) {
+            if ((cache[k]?.fetchedAt ?: 0L) <= w.fetchedAt) cache[k] = w
+        }
         return w
     }
 
@@ -89,21 +96,21 @@ class OpenMeteo(
         val found: List<Address>? = withTimeoutOrNull(8_000) {
             suspendCancellableCoroutine { cont ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    g.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                    g.getFromLocation(round(lat).toDouble(), round(lng).toDouble(), 1, object : Geocoder.GeocodeListener {
                         override fun onGeocode(addresses: MutableList<Address>) = cont.resume(addresses)
                         override fun onError(errorMessage: String?) = cont.resume(emptyList())
                     })
                 } else {
                     thread(isDaemon = true, name = "geocoder") {
                         @Suppress("DEPRECATION")
-                        cont.resume(runCatching { g.getFromLocation(lat, lng, 1).orEmpty() }.getOrDefault(emptyList()))
+                        cont.resume(runCatching { g.getFromLocation(round(lat).toDouble(), round(lng).toDouble(), 1).orEmpty() }.getOrDefault(emptyList()))
                     }
                 }
             }
         }
         val name = found?.firstOrNull()?.let(::areaOf)
         // 查不到（逾時、沒網路）不記，下次再查
-        if (found != null) synchronized(areas) { areas[k] = name }
+        if (name != null) synchronized(areas) { areas[k] = name }
         return name
     }
 
@@ -135,22 +142,8 @@ class OpenMeteo(
         return text
     }
 
-    private suspend fun <T> fetch(url: HttpUrl, read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
-        val call = http.newCall(Request.Builder().url(url).build())
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
-            override fun onResponse(call: Call, response: Response) {
-                val r = try {
-                    response.use(read)
-                } catch (e: Exception) {
-                    cont.resumeWithException(e)
-                    return
-                }
-                cont.resume(r)
-            }
-        })
-    }
+    private suspend fun <T> fetch(url: HttpUrl, read: (Response) -> T): T =
+        http.newCall(Request.Builder().url(url).build()).awaitRead(read)
 
     companion object {
         private const val FORECAST = "https://api.open-meteo.com/v1/forecast"

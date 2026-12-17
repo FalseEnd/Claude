@@ -9,6 +9,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -80,6 +81,16 @@ class PlaceSearchTest {
         val hits = search(geocoder(address(25.0375, 121.5637, "110台灣台北市信義區市府路45號", "45")), { null }, "市府路45號")
         assertEquals("台北市信義區市府路45號", hits.single().title)
         assertEquals("", hits.single().subtitle)
+    }
+
+    @Test fun coordinatesStayLocalAndRespectBounds() {
+        val hit = search(null, { fail("座標不能送出"); null }, " 25.0338， 121.5645 ").single()
+        assertEquals(25.0338, hit.lat, 0.0)
+        assertEquals(121.5645, hit.lng, 0.0)
+        assertEquals(LatLng(-34.5, 135.6), PlaceSearch.coordinates("-34.5 135.6"))
+        assertTrue(search(null, { fail("無效的座標也不能送出"); null }, "23.0,181.0").isEmpty())
+        assertNull(PlaceSearch.coordinates("台北 101"))
+        assertTrue(PlaceSearch.parseNominatim("""[{"lat":"NaN","lon":"121.5","name":"x"}]""").isEmpty())
     }
 
     @Test fun fallsBackToNominatimWithAppNameAndNearbyBias() {

@@ -881,7 +881,7 @@ class StickerScreensTest {
         setRepo(object : CoupleRepository by demo {
             override val state = db
         })
-        show { AccountScreen(db.value, vm, giphy) {} }
+        show { AccountScreen(db.collectAsState().value, vm, giphy) {} }
         compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
         idleUntil { messages.isNotEmpty() && !vm.busy }
         assertEquals("還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次", messages.last())

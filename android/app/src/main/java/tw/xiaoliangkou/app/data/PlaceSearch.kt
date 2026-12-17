@@ -5,12 +5,10 @@ import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -56,7 +54,7 @@ class PlaceSearch(
         this({ if (Geocoder.isPresent()) Geocoder(context, Locale.TAIWAN) else null }, userAgent)
 
     private val nominatimLock = Mutex()
-    private var lastNominatim = 0L
+    private var lastNominatim: Long? = null
 
     /** 最近查過的結果（Nominatim 也要求重複的查詢要自己記住，不要一直問） */
     private val recent = object : LinkedHashMap<String, List<PlaceHit>>(16, 0.75f, true) {
@@ -66,6 +64,7 @@ class PlaceSearch(
     override suspend fun search(query: String, near: LatLng?): List<PlaceHit> {
         val q = query.trim().take(200)
         if (q.isEmpty()) return emptyList()
+        coordinates(q)?.let { return if (it.valid) listOf(PlaceHit(q, "經緯度", it.lat, it.lng)) else emptyList() }
         // 地圖附近的結果會排前面，所以記的時候也把大概的位置（約 10 公里）算進去
         val key = q + near?.let { String.format(Locale.US, "@%.1f,%.1f", it.lat, it.lng) }.orEmpty()
         synchronized(recent) { recent[key] }?.let { return it }
@@ -92,7 +91,7 @@ class PlaceSearch(
 
     private suspend fun fromPhone(q: String): List<PlaceHit>? {
         val g = geocoder() ?: return null
-        val found: List<Address> = withTimeoutOrNull(8_000) {
+        val found: List<Address> = withTimeoutOrNull(4_500) {
             suspendCancellableCoroutine { cont ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     g.getFromLocationName(q, MAX_RESULTS, object : Geocoder.GeocodeListener {
@@ -127,8 +126,10 @@ class PlaceSearch(
     }
 
     private suspend fun nominatimOnce(q: String, near: LatLng?): List<PlaceHit> = nominatimLock.withLock {
-        val wait = lastNominatim + nominatimIntervalMs - System.currentTimeMillis()
-        if (wait > 0) delay(wait)
+        lastNominatim?.let { previous ->
+            val wait = nominatimIntervalMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - previous)
+            if (wait > 0) delay(wait)
+        }
         val url = NOMINATIM.toHttpUrl().newBuilder()
             .addQueryParameter("q", q)
             .addQueryParameter("format", "jsonv2")
@@ -136,18 +137,23 @@ class PlaceSearch(
             .addQueryParameter("limit", MAX_RESULTS.toString())
             .addQueryParameter("accept-language", "zh-TW")
             // 地圖附近的結果優先，但不限定範圍（出去玩也查得到）
-            .apply { near?.let { addQueryParameter("viewbox", String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", it.lng - 0.3, it.lat + 0.3, it.lng + 0.3, it.lat - 0.3)) } }
+            .apply {
+                // 只送到公里級的地圖範圍，避免透露精確的手機或標點座標。
+                near?.takeIf { it.valid }?.let {
+                    addQueryParameter("viewbox", String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f",
+                        maxOf(-180.0, it.lng - 0.3), minOf(90.0, it.lat + 0.3),
+                        minOf(180.0, it.lng + 0.3), maxOf(-90.0, it.lat - 0.3)))
+                }
+            }
             .build()
         val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
         try {
-            withContext(Dispatchers.IO) {
-                http.newCall(request).execute().use { res ->
-                    if (!res.isSuccessful) throw IOException("Nominatim HTTP ${res.code}")
-                    parseNominatim(res.body?.string().orEmpty())
-                }
+            http.newCall(request).awaitRead { res ->
+                if (!res.isSuccessful) throw IOException("Nominatim HTTP ${res.code}")
+                parseNominatim(res.body?.string().orEmpty())
             }
         } finally {
-            lastNominatim = System.currentTimeMillis()
+            lastNominatim = System.nanoTime()
         }
     }
 
@@ -155,10 +161,18 @@ class PlaceSearch(
         const val MAX_RESULTS = 5
         private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
         private val searchHttp = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
         private val json = Json { ignoreUnknownKeys = true }
+
+        // 可直接貼上「緯度, 經度」。保留超出範圍的數字給畫面提示，避免當成地址送出。
+        private val coordinatePair = Regex("""([+-]?[0-9]+(?:\.[0-9]+)?)(?:\s*[,，]\s*|\s+)([+-]?[0-9]+(?:\.[0-9]+)?)""")
+        fun coordinates(query: String): LatLng? {
+            val (lat, lng) = coordinatePair.matchEntire(query.trim())?.destructured ?: return null
+            return LatLng(lat.toDouble(), lng.toDouble())
+        }
 
         /** 「110台灣台北市信義區市府路45號」→「台北市信義區市府路45號」 */
         fun tidyAddress(s: String): String {
@@ -168,7 +182,7 @@ class PlaceSearch(
 
         /** 手機 Geocoder 的結果：有名稱（例如「台北101」）就當標題，地址放第二行；只有門牌就直接顯示地址 */
         internal fun Address.toHit(): PlaceHit? {
-            if (!hasLatitude() || !hasLongitude()) return null
+            if (!hasLatitude() || !hasLongitude() || !LatLng(latitude, longitude).valid) return null
             val line = tidyAddress(
                 getAddressLine(0) ?: listOfNotNull(adminArea, subAdminArea, locality, subLocality, thoroughfare, subThoroughfare).distinct().joinToString(""),
             )
@@ -196,6 +210,7 @@ class PlaceSearch(
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val lat = o.text("lat")?.toDoubleOrNull() ?: return@mapNotNull null
                 val lng = o.text("lon")?.toDoubleOrNull() ?: return@mapNotNull null
+                if (!LatLng(lat, lng).valid) return@mapNotNull null
                 val parts = o.text("display_name").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 val title = o.text("name")?.takeIf { it.isNotBlank() } ?: parts.firstOrNull() ?: return@mapNotNull null
                 val address = (o["address"] as? JsonObject)?.let(::nominatimAddress)
@@ -221,7 +236,7 @@ class PlaceSearch(
         private fun zoomFor(box: JsonArray?): Double {
             val v = box?.mapNotNull { (it as? JsonPrimitive)?.content?.toDoubleOrNull() }?.takeIf { it.size == 4 } ?: return 17.0
             val span = maxOf(v[1] - v[0], v[3] - v[2])
-            if (span <= 0) return 17.0
+            if (!span.isFinite() || span <= 0) return 17.0
             return floor(log2(360 / span)).coerceIn(5.0, 17.0)
         }
 

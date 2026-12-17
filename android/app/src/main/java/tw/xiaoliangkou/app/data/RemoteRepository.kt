@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -27,6 +30,8 @@ import tw.xiaoliangkou.app.core.PaymentParser
 import tw.xiaoliangkou.app.core.Pet
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,7 +53,14 @@ class RemoteRepository(
 
     private val jobs = mutableListOf<Job>()
     private val pendingTables = mutableSetOf<String>()
-    private var flushJob: Job? = null
+    private val refreshSignal = Channel<Unit>(Channel.CONFLATED)
+    // 同一類讀取依序完成，避免剛改好的標點或帳本又被較早的刷新覆蓋。
+    private val profileLock = Mutex()
+    private val statusLock = Mutex()
+    private val placesLock = Mutex()
+    private val expensesLock = Mutex()
+    private val eventsLock = Mutex()
+    private var viewedEvents: EventWindow? = null
 
     /** 最近一次換月載入的日曆區間：有變動時跟預設區間（跟著今天走）一起重新載入 */
     @Volatile private var browsing: Pair<LocalDate, LocalDate>? = null
@@ -60,6 +72,17 @@ class RemoteRepository(
     private val rechecking = AtomicBoolean(false)
 
     init {
+        // 正在讀取時又收到分享設定或定位變更，完成後仍要再讀一次。
+        jobs += scope.launch {
+            for (signal in refreshSignal) {
+                delay(300)
+                val tables = synchronized(pendingTables) { pendingTables.toSet().also { pendingTables.clear() } }
+                if (tables.isEmpty()) continue
+                val loaders = tables.flatMap { loadersFor(it) }.toMutableSet()
+                if (loaders.remove(::loadMe)) runCatching { loadMe() }
+                coroutineScope { loaders.map { async { runCatching { it() } } }.awaitAll() }
+            }
+        }
         jobs += scope.launch {
             realtime.events.collect { e ->
                 when (e) {
@@ -86,17 +109,11 @@ class RemoteRepository(
 
     private fun queueRefresh(table: String) {
         synchronized(pendingTables) { pendingTables += table }
-        if (flushJob?.isActive == true) return
-        flushJob = scope.launch {
-            delay(300)
-            val tables = synchronized(pendingTables) { pendingTables.toSet().also { pendingTables.clear() } }
-            val loaders = tables.flatMap { loadersFor(it) }.toSet()
-            runCatching { coroutineScope { loaders.map { async { it() } }.awaitAll() } }
-        }
+        refreshSignal.trySend(Unit)
     }
 
     private fun loadersFor(table: String): List<suspend () -> Unit> = when (table) {
-        "profiles", "sharing_settings" -> listOf(::loadMe, ::loadPartnerStatus, ::loadPlaces, ::loadHistory)
+        "profiles", "sharing_settings" -> listOf(::loadMe, ::loadPartnerStatus, ::loadPlaces, ::loadHistory, ::loadExpenses)
         // 配對變了（對方解除配對、接受了我的邀請）：對方的備忘錄、日曆的生活紀錄、寫給對方的備註都要跟著換，全部重新載入。
         // 不然解除配對後，桌面小工具還會一直顯示前任放在桌面的備忘錄
         "couples", "couple_members" -> listOf(::refreshAll)
@@ -117,36 +134,99 @@ class RemoteRepository(
     }
 
     // ---------------------------------------------------------------- 讀取
-    private suspend fun loadMe() {
+    private suspend fun loadMe() = profileLock.withLock {
         val me = apiCall { api.me() }
         _state.update {
+            val samePair = it.couple?.id == me.couple?.id && it.partner?.id == me.partner?.id
             it.copy(
                 loaded = true, me = me.user, couple = me.couple, partner = me.partner,
                 mySharing = me.mySharing, partnerSharing = me.partnerSharing, partnerOnline = me.partnerOnline,
+                partnerNearSince = it.partnerNearSince.takeIf { samePair },
+                places = if (samePair) it.places else emptyList(),
+                events = if (samePair) it.events else emptyList(),
+                partnerExpenses = if (samePair && me.partnerSharing?.shareExpenses == true && !me.partnerSharing.paused)
+                    it.partnerExpenses.filterNot { e -> e.category in me.partnerSharing.hiddenCategories } else emptyList(),
                 // 換了配對：以前配對的生活紀錄不能再顯示（重新載入時只會換掉載入的那幾個月）
                 dayEntries = if (it.couple?.id == me.couple?.id) it.dayEntries else emptyList(),
                 // 卡路里也是：只留自己的
                 calorieItems = if (it.couple?.id == me.couple?.id) it.calorieItems else it.calorieItems.filter { c -> c.userId == me.user.id },
                 calorieGoals = if (it.couple?.id == me.couple?.id) it.calorieGoals else it.calorieGoals.filter { c -> c.userId == me.user.id },
-            )
+            ).withPartnerStatus(if (samePair) it.partnerStatus else PartnerStatus())
         }
     }
-    private suspend fun loadPartnerStatus() {
-        if (_state.value.couple == null) { _state.update { it.copy(partnerStatus = PartnerStatus()) }; return }
-        val s = apiCall { api.partnerStatus() }
-        _state.update { it.copy(partnerStatus = s) }
+    private suspend fun loadPartnerStatus(): Unit = statusLock.withLock {
+        val pair = _state.value.couple?.id ?: return
+        val status = apiCall { api.partnerStatus() }
+        _state.update { if (it.couple?.id == pair) it.withPartnerStatus(status) else it }
     }
-    private suspend fun loadPlaces() { val p = apiCall { api.places() }; _state.update { it.copy(places = p) } }
-    private suspend fun loadExpenses() {
+    private suspend fun loadPlaces() = placesLock.withLock {
+        val pair = _state.value.couple?.id
+        val places = apiCall { api.places() }
+        _state.update { if (it.couple?.id == pair) it.copy(places = places) else it }
+    }
+    private suspend fun loadExpenses() = expensesLock.withLock {
         val from = Instant.now().minus(62, ChronoUnit.DAYS).toString()
         val mine = apiCall { api.expenses(from = from) }
-        val theirs = if (_state.value.couple != null) apiCall { api.partnerExpenses(from = from) } else emptyList()
-        _state.update { it.copy(myExpenses = mine, partnerExpenses = theirs) }
+        _state.update { it.copy(myExpenses = mine) }
+        val before = _state.value
+        val theirs = if (before.canSeePartnerExpenses) apiCall { api.partnerExpenses(from = from) } else emptyList()
+        _state.update { current ->
+            val same = before.couple?.id == current.couple?.id && before.partner?.id == current.partner?.id
+            current.copy(partnerExpenses = when {
+                !current.canSeePartnerExpenses -> emptyList()
+                !same -> current.partnerExpenses
+                else -> theirs.filterNot { it.category in current.partnerSharing?.hiddenCategories.orEmpty() }
+            })
+        }
     }
     private suspend fun loadMoods() { val m = apiCall { api.moods(14) }; _state.update { it.copy(moods = m) } }
     private suspend fun loadComforts() { val c = apiCall { api.comforts(50) }; _state.update { it.copy(comforts = c) } }
     private suspend fun loadAnniversaries() { val a = apiCall { api.anniversaries() }; _state.update { it.copy(anniversaries = a) } }
-    private suspend fun loadEvents() { val e = apiCall { api.events() }; _state.update { it.copy(events = e) } }
+    /** SQL 的預設範圍是過去 62 天到未來 366 天。翻月只需補載這個範圍外的日曆。 */
+    private data class EventWindow(val start: Instant, val end: Instant) {
+        fun contains(event: DateEvent) = event.start >= start && event.start < end
+    }
+
+    private suspend fun readWindow(range: EventWindow) = apiCall {
+        api.events(range.start.toString(), range.end.toString())
+    }
+
+    override suspend fun loadEventMonth(month: YearMonth): Unit = eventsLock.withLock {
+        val pair = _state.value.couple?.id ?: return@withLock
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now()
+        // 連同月曆兩側的日期，一律以手機當地的午夜為界，右端點不包含在內。
+        val window = EventWindow(month.atDay(1).minusDays(6).atStartOfDay(zone).toInstant(),
+            month.plusMonths(1).atDay(1).plusDays(6).atStartOfDay(zone).toInstant())
+        viewedEvents = window.takeIf {
+            it.start < now.minus(62, ChronoUnit.DAYS) || it.end > now.plus(366, ChronoUnit.DAYS)
+        }
+        if (viewedEvents == null) return@withLock
+        val rows = readWindow(window)
+        _state.update { st ->
+            if (st.couple?.id != pair) st else st.copy(events = mergeMonth(st.events, window, rows))
+        }
+    }
+
+    private fun mergeMonth(base: List<DateEvent>, window: EventWindow, rows: List<DateEvent>): List<DateEvent> {
+        val ids = rows.mapTo(HashSet()) { it.id }
+        return (base.filterNot { window.contains(it) || it.id in ids } + rows).sortedBy { it.start }
+    }
+
+    private suspend fun loadEvents() = eventsLock.withLock {
+        val pair = _state.value.couple?.id
+        val base = apiCall { api.events() }
+        val window = viewedEvents
+        val rows = if (window == null || pair == null) base else {
+            val extra = try {
+                readWindow(window)
+            } catch (_: AppException) {
+                _state.value.events.filter(window::contains)
+            }
+            mergeMonth(base, window, extra)
+        }
+        _state.update { if (it.couple?.id == pair) it.copy(events = rows) else it }
+    }
     private suspend fun loadCycle() { val c = apiCall { api.cycle() }; _state.update { it.copy(cycle = c) } }
     private suspend fun loadHistory() {
         val h = apiCall { api.history(limit = 60) }
@@ -332,7 +412,7 @@ class RemoteRepository(
         }
     }
 
-    override fun close() { jobs.forEach { it.cancel() }; flushJob?.cancel() }
+    override fun close() { jobs.forEach { it.cancel() }; refreshSignal.close() }
 
     // ---------------------------------------------------------------- 寫入（之後由 Realtime 的 changed 重新整理畫面，這裡也先抓一次讓畫面立刻更新）
     override suspend fun createInvite(): Invite = apiCall { api.invite() }
@@ -345,28 +425,81 @@ class RemoteRepository(
     override suspend fun updateAvatar(avatar: String?) { apiCall { api.updateProfile(buildJsonObject { put("avatarUrl", avatar) }) }; loadMe() }
     override suspend fun setTogetherSince(date: String) { apiCall { api.updateCouple(buildJsonObject { put("togetherSince", date) }) }; loadMe() }
 
-    override suspend fun updateSharing(patch: JsonObject) { apiCall { api.updateSharing(patch) }; loadMe() }
-    override suspend fun pauseSharing(minutes: Int) { apiCall { api.pauseSharing(buildJsonObject { put("minutes", minutes) }) }; loadMe() }
+    // 寫入回傳的資料即為這次的分享設定。即使下一次讀取斷線，停用也應該立即生效。
+    override suspend fun updateSharing(patch: JsonObject) = profileLock.withLock {
+        val saved = apiCall { api.updateSharing(patch) }
+        _state.update { if (it.myId == saved.userId) it.copy(mySharing = saved) else it }
+    }
+    override suspend fun pauseSharing(minutes: Int) = profileLock.withLock {
+        val result = apiCall { api.pauseSharing(buildJsonObject { put("minutes", minutes) }) }
+        val until = (result["pausedUntil"] as? JsonPrimitive)?.contentOrNull
+        _state.update { it.copy(mySharing = it.mySharing?.copy(pausedUntil = until)) }
+    }
     override suspend fun locatePartner(): Boolean {
         val r = apiCall { api.locatePartner() }
         return r["sent"]?.toString() == "true"
     }
 
-    override suspend fun savePlace(id: String?, body: JsonObject) {
-        apiCall { if (id == null) api.createPlace(body) else api.updatePlace(id, body) }
-        loadPlaces()
+    // 寫入成功就套用後端實際儲存的內容，省去重抓整份清單，也不會因為第二次連線失敗而重複送出。
+    override suspend fun savePlace(id: String?, body: JsonObject) = placesLock.withLock {
+        val pair = _state.value.couple?.id
+        val saved = apiCall { if (id == null) api.createPlace(body) else api.updatePlace(id, body) }
+        _state.update { st ->
+            if (pair != st.couple?.id || saved.coupleId != null && saved.coupleId != pair) st
+            else st.copy(places = if (st.places.any { it.id == saved.id }) {
+                st.places.map { if (it.id == saved.id) saved else it }
+            } else st.places + saved)
+        }
+        saved.id
     }
-    override suspend fun deletePlace(id: String) { apiCall { api.deletePlace(id) }; loadPlaces() }
+    override suspend fun deletePlace(id: String) = placesLock.withLock {
+        apiCall { api.deletePlace(id) }
+        _state.update { st ->
+            st.copy(places = st.places.filterNot { it.id == id },
+                events = st.events.map { if (it.placeId == id) it.copy(placeId = null) else it })
+        }
+    }
+
+    private fun putExpense(row: Expense) {
+        _state.update { st ->
+            if (row.userId != null && row.userId != st.myId) st
+            else st.copy(myExpenses = (st.myExpenses.filterNot { it.id == row.id } + row).sortedByDescending { it.time })
+        }
+    }
+
+    private suspend fun createExpense(body: JsonObject): String? {
+        var refresh = false
+        val id = expensesLock.withLock {
+            val saved = apiCall { api.createExpense(body) }
+            // 相同的付款通知只回傳 duplicate，舊的服務也可能只回傳 id。
+            val id = (saved["id"] as? JsonPrimitive)?.contentOrNull ?: return@withLock null
+            val row = runCatching { Api.json.decodeFromJsonElement(Expense.serializer(), saved) }.getOrNull()
+            if (row != null) putExpense(row) else refresh = true
+            id
+        }
+        if (refresh) reloadQuietly(::loadExpenses)
+        return id
+    }
 
     override suspend fun saveExpense(id: String?, body: JsonObject) {
-        apiCall { if (id == null) api.createExpense(body) else api.updateExpense(id, body) }
-        loadExpenses()
+        if (id == null) createExpense(body)
+        else expensesLock.withLock { putExpense(apiCall { api.updateExpense(id, body) }) }
     }
-    override suspend fun deleteExpense(id: String) { apiCall { api.deleteExpense(id) }; loadExpenses() }
-    override suspend fun guess(id: String, amount: Double): GuessResult {
-        val r = apiCall { api.guess(id, buildJsonObject { put("amount", amount) }) }
-        loadExpenses()
-        return r
+    override suspend fun deleteExpense(id: String) = expensesLock.withLock {
+        apiCall { api.deleteExpense(id) }
+        _state.update { st -> st.copy(myExpenses = st.myExpenses.filterNot { it.id == id }) }
+    }
+    override suspend fun guess(id: String, amount: Double): GuessResult = expensesLock.withLock {
+        val pair = _state.value.couple?.id
+        val result = apiCall { api.guess(id, buildJsonObject { put("amount", amount) }) }
+        _state.update { st ->
+            if (pair != st.couple?.id || !st.canSeePartnerExpenses) st else st.copy(
+                partnerExpenses = st.partnerExpenses.map {
+                    if (it.id != id) it else it.copy(amount = result.actualAmount, myGuess = amount, myPoints = result.scorePoints)
+                }
+            )
+        }
+        result
     }
 
     // 送出去了就是送出去了：重新整理失敗（網路不穩）不能說失敗，不然使用者再按一次，對方就收到兩次
@@ -476,15 +609,24 @@ class RemoteRepository(
         loadAnniversaries()
     }
     override suspend fun deleteAnniversary(id: String) { apiCall { api.deleteAnniversary(id) }; loadAnniversaries() }
-    override suspend fun saveEvent(id: String?, body: JsonObject) {
-        apiCall { if (id == null) api.createEvent(body) else api.updateEvent(id, body) }
-        loadEvents()
+    private suspend fun writeEvent(send: suspend () -> DateEvent) = eventsLock.withLock {
+        val pair = _state.value.couple?.id
+        val saved = apiCall { send() }
+        _state.update { st ->
+            if (pair != st.couple?.id || saved.coupleId != null && saved.coupleId != pair) st
+            else st.copy(events = (st.events.filterNot { it.id == saved.id } + saved).sortedBy { it.start })
+        }
     }
-    override suspend fun answerEvent(id: String, status: String) {
-        apiCall { api.answerEvent(id, buildJsonObject { put("status", status) }) }
-        loadEvents()
+    override suspend fun saveEvent(id: String?, body: JsonObject) = writeEvent {
+        if (id == null) api.createEvent(body) else api.updateEvent(id, body)
     }
-    override suspend fun deleteEvent(id: String) { apiCall { api.deleteEvent(id) }; loadEvents() }
+    override suspend fun answerEvent(id: String, status: String) = writeEvent {
+        api.answerEvent(id, buildJsonObject { put("status", status) })
+    }
+    override suspend fun deleteEvent(id: String) = eventsLock.withLock {
+        apiCall { api.deleteEvent(id) }
+        _state.update { st -> st.copy(events = st.events.filterNot { it.id == id }) }
+    }
 
     override suspend fun saveCycleSettings(body: JsonObject) { apiCall { api.saveCycleSettings(body) }; loadCycle() }
     override suspend fun stopCycle() { apiCall { api.stopCycle() }; loadCycle() }
@@ -806,27 +948,25 @@ class RemoteRepository(
                 if (speed != null) put("speedMps", speed)
             })
         }
-        _state.update { it.copy(myLocation = LatLng(lat, lng)) }
     }
     override suspend fun reportPlaceEvent(placeId: String, arrive: Boolean) {
         apiCall { api.placeEvent(placeId, buildJsonObject { put("kind", if (arrive) "arrive" else "leave") }) }
     }
-    override suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String): String? {
-        val row = apiCall {
-            api.createExpense(buildJsonObject {
-                put("amount", parsed.amount); put("merchant", parsed.merchant.take(60)); put("category", parsed.category)
-                put("source", "notification"); put("dedupeKey", dedupeKey)
-            })
-        }
-        loadExpenses()
-        return (row["id"] as? JsonPrimitive)?.contentOrNull
-    }
+    override suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String): String? =
+        createExpense(buildJsonObject {
+            put("amount", parsed.amount)
+            put("merchant", parsed.merchant.take(60))
+            put("category", parsed.category)
+            put("source", "notification")
+            put("dedupeKey", dedupeKey)
+        })
 
     override fun setMyDevice(d: DeviceStatus) = _state.update { it.copy(myDevice = d) }
 
     override fun setPartnerNearby(since: Instant?) = _state.update { it.copy(partnerNearSince = since) }
 
-    override fun setMyLocation(lat: Double, lng: Double) = _state.update { it.copy(myLocation = LatLng(lat, lng)) }
+    override fun setMyLocation(location: LatLng) = _state.update { it.withMyLocation(location) }
+    override fun clearMyLocation() = _state.update { if (it.myLocation != null) it.copy(myLocation = null) else it }
 
     companion object {
         /** 這版 App 需要的資料庫版本（app_health 的 schema） */

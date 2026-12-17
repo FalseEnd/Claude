@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -296,6 +299,7 @@ fun ChoiceChip(text: String, selected: Boolean, emoji: String? = null, onClick: 
     Row(
         Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(50)).background(bg)
+            .semantics { this.selected = selected }
             .bouncyClick(role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -319,6 +323,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: M
             val bg by animateColorAsState(if (on) Cute.colors.card else Color.Transparent, label = "seg")
             Box(
                 Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(50)).background(bg)
+                    .semantics { this.selected = on }
                     .bouncyClick(role = Role.Tab) { onSelect(key) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -410,7 +415,7 @@ fun CuteField(
 
 /** App 在前景時從上方滑下來的通知卡片 */
 @Composable
-fun BannerCard(visible: Boolean, emoji: String, title: String, body: String?, onClick: () -> Unit) {
+fun BannerCard(visible: Boolean, emoji: String, title: String, body: String?, onDismiss: (() -> Unit)? = null, onClick: () -> Unit) {
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(spring(dampingRatio = 0.6f, stiffness = 400f)) { -it * 2 } + fadeIn(),
@@ -421,16 +426,21 @@ fun BannerCard(visible: Boolean, emoji: String, title: String, body: String?, on
                 .shadow(16.dp, RoundedCornerShape(24.dp))
                 .clip(RoundedCornerShape(24.dp))
                 .background(Cute.colors.card)
-                .bouncyClick(onClick = onClick)
-                .padding(14.dp),
+                .bouncyClick(enabled = visible, onClick = onClick)
+                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = if (onDismiss != null) 4.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             EmojiBubble(emoji, MaterialTheme.colorScheme.primaryContainer, 44.dp)
             // 悄悄話最長 200 字：卡片只放得下幾行，放不下時結尾一定看得到「…」（點進去看完整的），不會無聲無息被切掉
             Column(Modifier.weight(1f)) {
                 TidyText(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!body.isNullOrBlank()) TidyText(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss, enabled = visible) {
+                    Icon(Icons.Rounded.Close, "關閉通知", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

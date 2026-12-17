@@ -170,7 +170,10 @@ private class LittleIllustration(private val c: AndroidCanvas) {
             "🔋", "🪫", "⚡", "battery" -> battery(s)
             "🔒", "🔐", "🔑", "lock" -> lock(s)
             "🛡" -> shield()
-            "🏠", "🏫", "home", "school" -> home(s)
+            "🏠", "home" -> home()
+            "🏫", "school" -> school()
+            "🏁", "arrival" -> flag()
+            "departure" -> departure()
             "work", "💼" -> briefcase()
             "⛩" -> torii()
             "🛍", "🛒", "🎒", "shop", "shopping" -> shopping()
@@ -188,7 +191,8 @@ private class LittleIllustration(private val c: AndroidCanvas) {
             "💍" -> ring()
             "🎈" -> balloon()
             "👆" -> fingerprint()
-            "👑", "🏆", "🏁", "🎉", "🥳", "💪", "👍", "🏋", "crown" -> crown(s)
+            "👑", "🏆", "🎉", "🥳", "💪", "👍", "crown" -> crown(s)
+            "🏋", "gym" -> dumbbell()
             "🎬", "🎨", "🎭", "fun" -> play(s)
             "🎲" -> dice()
             "✓", "✅", "⬜", "🟢", "🟠", "⛔", "⚠", "🔴" -> check(s)
@@ -400,7 +404,48 @@ private class LittleIllustration(private val c: AndroidCanvas) {
         else { arc(31f, 13f, 38f, 48f, 180f, 180f, ink, 6f); rect(20f, 40f, 60f, 44f, butter, 10f); heart(38f, 51f, 25f, pink, false) }
     }
 
-    private fun home(s: String) {
+    private fun school() {
+        shadow()
+        rect(10f, 39f, 80f, 43f, cream, 6f)
+        rect(10f, 35f, 80f, 8f, blue, 3f)
+        for (x in listOf(17f, 71f)) for (y in listOf(49f, 65f)) rect(x, y, 12f, 10f, blue, 2f)
+        rect(34f, 30f, 32f, 53f, butter, 3f)
+        path(rose) { moveTo(27f, 31f); lineTo(50f, 11f); lineTo(73f, 31f); close() }
+        oval(41f, 37f, 18f, 18f, paper, true)
+        line(50f, 41f, 50f, 46f, ink, 2.3f)
+        line(50f, 46f, 54f, 48f, ink, 2.3f)
+        rect(42f, 63f, 16f, 20f, peach, 3f)
+    }
+
+    private fun flag() {
+        shadow()
+        oval(11f, 78f, 36f, 11f, mint, true)
+        line(27f, 15f, 27f, 82f, ink, 5f)
+        oval(22f, 9f, 10f, 10f, butter, true)
+        path(pink) {
+            moveTo(28f, 23f)
+            cubicTo(49f, 7f, 66f, 36f, 86f, 20f)
+            lineTo(86f, 58f)
+            cubicTo(66f, 74f, 49f, 45f, 28f, 61f)
+            close()
+        }
+        heart(44f, 29f, 25f, paper, false)
+    }
+
+    private fun departure() {
+        shadow()
+        rect(12f, 15f, 50f, 68f, cream, 6f)
+        path(blue) {
+            moveTo(15f, 18f); lineTo(44f, 24f); lineTo(44f, 88f); lineTo(15f, 81f); close()
+        }
+        oval(31f, 50f, 7f, 7f, butter, true)
+        path(pink) {
+            moveTo(53f, 44f); lineTo(69f, 44f); lineTo(69f, 33f); lineTo(91f, 51f)
+            lineTo(69f, 70f); lineTo(69f, 59f); lineTo(53f, 59f); close()
+        }
+    }
+
+    private fun home() {
         shadow(); path(cream) { moveTo(22f, 44f); lineTo(22f, 83f); lineTo(78f, 83f); lineTo(78f, 44f); close() }; path(pink) { moveTo(12f, 46f); lineTo(50f, 14f); lineTo(88f, 46f); lineTo(79f, 54f); lineTo(50f, 30f); lineTo(21f, 54f); close() }; rect(42f, 58f, 19f, 25f, peach, 6f); heart(29f, 47f, 13f, rose, false); rect(64f, 53f, 8f, 12f, blue, 2f)
     }
 
@@ -446,6 +491,19 @@ private class LittleIllustration(private val c: AndroidCanvas) {
 
     private fun bow() {
         shadow(); path(pink) { moveTo(45f, 46f); cubicTo(18f, 16f, 9f, 22f, 13f, 55f); cubicTo(14f, 74f, 30f, 69f, 45f, 55f); close() }; path(pink) { moveTo(55f, 46f); cubicTo(82f, 16f, 91f, 22f, 87f, 55f); cubicTo(86f, 74f, 70f, 69f, 55f, 55f); close() }; path(peach) { moveTo(43f, 54f); lineTo(28f, 83f); lineTo(42f, 80f); lineTo(49f, 88f); lineTo(55f, 56f); close() }; path(peach) { moveTo(53f, 55f); lineTo(58f, 88f); lineTo(65f, 80f); lineTo(78f, 83f); lineTo(59f, 54f); close() }; rect(42f, 41f, 17f, 19f, cream, 6f)
+    }
+
+    private fun dumbbell() {
+        c.save()
+        c.rotate(-28f, 50f, 50f)
+        rect(6f, 44f, 88f, 12f, cream, 5f)
+        rect(13f, 31f, 13f, 38f, lilac, 6f)
+        rect(74f, 31f, 13f, 38f, lilac, 6f)
+        rect(23f, 23f, 14f, 54f, pink, 6f)
+        rect(63f, 23f, 14f, 54f, pink, 6f)
+        line(28f, 30f, 28f, 39f, paper)
+        line(68f, 30f, 68f, 39f, paper)
+        c.restore()
     }
 
     private fun crown(s: String) {

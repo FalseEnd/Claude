@@ -55,7 +55,7 @@ class LocatorTest {
         shadowOf(lm).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
         val started = System.currentTimeMillis()
         // 在背景跑，主執行緒要一直處理定位的回呼
-        val job = CoroutineScope(Dispatchers.Default).async { Locator.current(app, googleMs = 300, systemMs = 8_000) }
+        val job = CoroutineScope(Dispatchers.Default).async { Locator.current(app, googleMs = 8_000, systemMs = 8_000) }
         val end = started + 6_000
         var sent = false
         while (!job.isCompleted && System.currentTimeMillis() < end) {
@@ -73,6 +73,51 @@ class LocatorTest {
         assertTrue("不用等到 8 秒的期限", System.currentTimeMillis() - started < 5_000)
     }
 
+    private fun pumpUntil(done: () -> Boolean) {
+        val limit = System.currentTimeMillis() + 5_000
+        while (!done() && System.currentTimeMillis() < limit) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("定位來源沒有在預期時間完成", done())
+    }
+
+    @Test fun aRoughReadingGivesGpsTimeToArrive() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val manager = shadowOf(lm)
+        manager.setLocationEnabled(true)
+        manager.setProviderEnabled("gps", true)
+        manager.setProviderEnabled("network", true)
+        val job = CoroutineScope(Dispatchers.Default).async { Locator.current(app) }
+        try {
+            pumpUntil { manager.getLocationRequests("gps").isNotEmpty() && manager.getLocationRequests("network").isNotEmpty() }
+            manager.simulateLocation(loc("network", 25.04, 121.54).apply { accuracy = 1700f })
+            shadowOf(Looper.getMainLooper()).idle()
+            manager.simulateLocation(loc("gps", 25.041, 121.541).apply { accuracy = 8f })
+            pumpUntil { job.isCompleted }
+            val got = runBlocking { job.await() }
+            assertEquals("gps", got?.provider)
+            assertEquals(8f, got?.accuracy)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test fun cancellationReleasesBothSystemRequests() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val manager = shadowOf(lm)
+        manager.setLocationEnabled(true)
+        manager.setProviderEnabled("gps", true)
+        manager.setProviderEnabled("network", true)
+        val job = CoroutineScope(Dispatchers.Default).async { Locator.current(app) }
+        try {
+            pumpUntil { manager.getLocationRequests("gps").isNotEmpty() && manager.getLocationRequests("network").isNotEmpty() }
+        } finally {
+            job.cancel()
+        }
+        pumpUntil { job.isCompleted && manager.getLocationRequests("network").isEmpty() && manager.getLocationRequests("gps").isEmpty() }
+    }
+
     @Test fun lastKnownIgnoresOldFixes() = runBlocking {
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
         shadowOf(lm).setLocationEnabled(true)
@@ -81,6 +126,27 @@ class LocatorTest {
         assertNull("一小時前的位置不算", Locator.lastKnown(app))
         shadowOf(lm).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, loc(LocationManager.NETWORK_PROVIDER, 24.5, 121.5, ageMs = 60_000L))
         assertEquals(24.5, Locator.lastKnown(app)!!.latitude, 1e-6)
+    }
+
+    @Test fun cacheRetainsMeasurementTimeAndRejectsInvalidFixes() {
+        val fix = loc(LocationManager.NETWORK_PROVIDER, 25.0, 121.0, ageMs = 100_000L)
+        val point = Locator.point(fix)!!
+        assertEquals(fix.time, point.recordedAt!!.toEpochMilli())
+        assertEquals(20.0, point.accuracyM)
+        fix.removeAccuracy()
+        assertNull(Locator.point(fix)?.accuracyM)
+        fix.latitude = Double.NaN
+        assertNull(Locator.point(fix))
+        assertNull(Locator.point(loc("gps", 25.0, 120.0, -60_000L)))
+        assertNull(Locator.point(loc("gps", 25.0, 120.0, Locator.MAX_AGE_MS + 5_000L)))
+    }
+
+    @Test fun disabledSystemNeverReturnsCachedPositions() = runBlocking {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        shadowOf(lm).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, loc("network", 25.0, 120.0))
+        shadowOf(lm).setLocationEnabled(false)
+        assertNull(Locator.current(app))
+        assertNull(Locator.lastKnown(app))
     }
 
     @Test fun networkSpeedText() {

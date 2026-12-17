@@ -109,6 +109,149 @@ class RemoteV2Test {
         return r
     }
 
+    @Test fun locationPrivacyAndBookmarkUpdatesThroughRpc() = runBlocking<Unit> {
+        val instant = java.time.Instant.now().minusSeconds(40)
+        val position = """{"userId":"u-2","lat":25.04,"lng":121.54,"accuracyM":25.0,"recordedAt":"$instant"}"""
+        val profile = paired.dropLast(1) + ""","partnerSharing":{"userId":"u-2","shareLocation":true,"shareExpenses":true}}"""
+        val bookmark = AtomicReference("""{"id":"p","name":"河濱","lat":25.04,"lng":121.54,"radiusM":100}""")
+        rpc("app_partner_status") { """{"location":$position}""" }
+        rpc("app_expenses") { "[]" }
+        rpc("app_partner_expenses") { """[{"id":"ex","userId":"u-2","merchant":"咖啡","amount":80,"occurredAt":"$instant"}]""" }
+        rpc("app_places") { "[${bookmark.get()}]" }
+        rpc("app_update_place") { it.json.toString().also(bookmark::set) }
+        rpc("app_report_location") { "{}" }
+        val r = repo(profile)
+        assertEquals(instant, r.state.value.sharedLocation?.point?.recordedAt)
+        assertEquals("河濱", r.state.value.partnerInside.single().name)
+        assertEquals(1, r.state.value.partnerExpenses.size)
+
+        val local = tw.xiaoliangkou.app.data.LatLng(25.03, 121.55, 9.0, java.time.Instant.now())
+        r.setMyLocation(local)
+        assertTrue(calls("POST /rest/v1/rpc/app_report_location").isEmpty())
+        r.reportLocation(25.04, 121.57, 18f, null, instant)
+        val sent = calls("POST /rest/v1/rpc/app_report_location").single().json
+        assertEquals(instant.toString(), sent["recordedAt"]!!.jsonPrimitive.content)
+        assertEquals(18.0, sent["accuracyM"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+        assertEquals(local, r.state.value.myLocation)
+        r.clearMyLocation()
+        assertEquals(null, r.state.value.myLocation)
+        assertEquals(1, calls("POST /rest/v1/rpc/app_report_location").size)
+
+        r.savePlace("p", Api.json.parseToJsonElement("""{"name":"河濱","lat":25.01,"lng":121.59,"radiusM":100}""").jsonObject)
+        assertEquals(121.59, r.state.value.places.single().lng, 1e-6)
+        assertTrue(r.state.value.partnerInside.isEmpty())
+
+        // 即使伺服器仍回傳舊的座標，分享暫停後也不能存回狀態。
+        rpc("app_me") { profile.dropLast(2) + ""","pausedUntil":"${instant.plusSeconds(3600)}"}}""" }
+        r.refreshAll()
+        assertEquals(null, r.state.value.partnerStatus.location)
+        assertTrue(r.state.value.partnerExpenses.isEmpty())
+        rpc("app_me") { single }
+        rpc("app_places", 503) { "{}" }
+        r.refreshAll()
+        assertTrue(r.state.value.places.isEmpty())
+        assertEquals(null, r.state.value.sharedLocation)
+        r.close()
+    }
+
+    @Test fun pausingAndTurningOffSharingApplyEvenIfReloadIsOffline() = runBlocking<Unit> {
+        val profile = paired.dropLast(1) + ""","mySharing":{"userId":"u-1","shareLocation":true}}"""
+        val r = repo(profile)
+        try {
+            assertTrue(r.state.value.mySharing?.locationLive == true)
+            rpc("app_me", 503) { "{}" }
+            val until = java.time.Instant.now().plusSeconds(3_600)
+            rpc("app_pause_sharing") { """{"pausedUntil":"$until"}""" }
+            r.pauseSharing(60)
+            assertTrue(r.state.value.mySharing?.paused == true)
+            assertFalse(r.state.value.mySharing?.locationLive == true)
+            rpc("app_pause_sharing") { """{"pausedUntil":null}""" }
+            r.pauseSharing(0)
+            assertTrue(r.state.value.mySharing?.locationLive == true)
+            rpc("app_update_sharing") { """{"userId":"u-1","shareLocation":false}""" }
+            r.updateSharing(Api.json.parseToJsonElement("""{"location":false}""").jsonObject)
+            assertEquals(false, r.state.value.mySharing?.shareLocation)
+        } finally {
+            r.close()
+        }
+    }
+
+    @Test fun confirmedWritesDoNotRequireASecondNetworkRoundTrip() = runBlocking<Unit> {
+        val r = repo()
+        val now = java.time.Instant.now()
+        val place = """{"id":"spot","name":"中山站","lat":25.05,"lng":121.52,"coupleId":"c-1"}"""
+        val event = """{"id":"date","title":"晚餐","startsAt":"$now","coupleId":"c-1","placeId":"spot","locationText":"中山站"}"""
+        val purchase = """{"id":"expense","userId":"u-1","amount":130,"merchant":"麵店","occurredAt":"$now"}"""
+        fun json(text: String) = Api.json.parseToJsonElement(text).jsonObject
+        val reads = listOf("app_places", "app_events", "app_expenses")
+        reads.forEach { name -> rpc(name, 503) { "{}" } }
+        val before = reads.map { calls("POST /rest/v1/rpc/$it").size }
+        rpc("app_create_place") { place }
+        rpc("app_create_event") { event }
+        rpc("app_create_expense") { purchase }
+        rpc("app_update_place") { place.replace("中山站", "中山捷運站") }
+        rpc("app_update_expense") { purchase.replace("\"amount\":130", "\"amount\":180") }
+        rpc("app_answer_event") { event.dropLast(1) + ""","status":"confirmed"}""" }
+        for (item in listOf("place", "event", "expense")) rpc("app_delete_$item") { "{}" }
+        try {
+            assertEquals("spot", r.savePlace(null, json(place)))
+            r.saveEvent(null, json(event))
+            r.saveExpense(null, json(purchase))
+            assertEquals("中山站", r.state.value.places.single().name)
+            assertEquals("spot", r.state.value.events.single().placeId)
+            assertEquals(130.0, r.state.value.myExpenses.single().amount)
+            assertEquals("spot", r.savePlace("spot", json(place)))
+            r.saveExpense("expense", json(purchase))
+            r.answerEvent("date", "confirmed")
+            val st = r.state.value
+            assertEquals("中山捷運站", st.eventLocation(st.events.single()))
+            assertEquals("confirmed", st.events.single().status)
+            assertEquals(180.0, st.myExpenses.single().amount)
+            r.deletePlace("spot")
+            assertEquals(null, r.state.value.events.single().placeId)
+            assertEquals("中山站", r.state.value.eventLocation(r.state.value.events.single()))
+            r.deleteEvent("date")
+            r.deleteExpense("expense")
+            assertTrue(r.state.value.events.isEmpty() && r.state.value.places.isEmpty() && r.state.value.myExpenses.isEmpty())
+            assertEquals(before, reads.map { calls("POST /rest/v1/rpc/$it").size })
+        } finally {
+            r.close()
+        }
+    }
+
+    @Test fun distantCalendarMonthUsesLocalDayBoundariesAndKeepsUpcomingEvents() = runBlocking<Unit> {
+        val month = java.time.YearMonth.now().minusMonths(9)
+        val zone = java.time.ZoneId.systemDefault()
+        val extra = AtomicReference("老街散步")
+        val near = java.time.Instant.now().plusSeconds(7200)
+        val far = month.atDay(2).atTime(0, 5).atZone(zone).toInstant()
+        rpc("app_events") { request ->
+            if (request.json["from"] == null) """[{"id":"near","title":"晚餐","startsAt":"$near"}]"""
+            else """[{"id":"far","title":"${extra.get()}","startsAt":"$far"}]"""
+        }
+        val r = repo()
+        try {
+            fun ranges() = calls("POST /rest/v1/rpc/app_events").map { it.json }.filter { it["from"] != null }
+            r.loadEventMonth(java.time.YearMonth.now())
+            assertTrue(ranges().isEmpty())
+            r.loadEventMonth(month)
+            assertEquals(setOf("near", "far"), r.state.value.events.map { it.id }.toSet())
+            val params = ranges().single()
+            assertEquals(month.atDay(1).minusDays(6).atStartOfDay(zone).toInstant().toString(), params["from"]!!.jsonPrimitive.content)
+            assertEquals(month.plusMonths(1).atDay(1).plusDays(6).atStartOfDay(zone).toInstant().toString(), params["to"]!!.jsonPrimitive.content)
+            extra.set("河畔散步")
+            r.refreshAll()
+            assertEquals("河畔散步", r.state.value.events.single { it.id == "far" }.title)
+            assertEquals(2, r.state.value.events.size)
+            r.loadEventMonth(java.time.YearMonth.now())
+            r.refreshAll()
+            assertEquals("near", r.state.value.events.single().id)
+            assertEquals(2, ranges().size)
+        } finally {
+            r.close()
+        }
+    }
+
     @Test fun oldDatabaseAsksForUpgrade() = runBlocking<Unit> {
         rpc("app_health") { """{"ok":true,"time":"2026-10-16T00:00:00Z"}""" }
         val r = repo()

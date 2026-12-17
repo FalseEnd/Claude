@@ -200,6 +200,21 @@ class WeatherTest {
         assertEquals(asked + 2, requests.size)
     }
 
+    @Test fun explicitRefreshBypassesCacheAndFailureKeepsLastGoodValue() = runBlocking<Unit> {
+        var online = true
+        val m = meteo {
+            if (!online) null else if (it.url.host.startsWith("air-quality")) Answer(200, air) else Answer(200, forecast())
+        }
+        val old = m.now(25.03, 121.56)
+        now += 1000
+        val fresh = m.refresh(25.03, 121.56)
+        assertTrue(fresh.fetchedAt > old.fetchedAt)
+        assertEquals(4, requests.size)
+        online = false
+        try { m.refresh(25.03, 121.56); fail("離線時應該顯示失敗") } catch (_: WeatherException) {}
+        assertEquals(fresh, m.now(25.03, 121.56))
+    }
+
     @Test fun airQualityIsOptional() = runBlocking<Unit> {
         val w = meteo { if (it.url.host.startsWith("air-quality")) Answer(500, "{}") else Answer(200, forecast()) }.now(25.0, 121.5)
         assertEquals(27.3, w.temp, 0.0)

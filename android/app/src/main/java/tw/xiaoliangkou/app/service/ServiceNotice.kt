@@ -22,11 +22,23 @@ data class ServiceNotice(
     val hug: Boolean = false,
 ) {
     companion object {
-        fun of(s: AppState, showStatus: Boolean, items: Set<String>, now: Instant = Instant.now()): ServiceNotice {
+        fun of(
+            s: AppState,
+            showStatus: Boolean,
+            items: Set<String>,
+            now: Instant = Instant.now(),
+            locationStatus: Locator.Status = Locator.Status.OK,
+        ): ServiceNotice {
             val partner = s.partnerName
+            val locationProblem = if (s.sharingPair == null) null else when (locationStatus) {
+                Locator.Status.NO_PERMISSION -> "尚未允許定位，無法更新我的位置"
+                Locator.Status.OFF -> "手機定位已關閉，無法更新我的位置"
+                Locator.Status.OK -> null
+            }
             val plain = when {
+                locationProblem != null -> locationProblem
                 !s.connected -> "即時連線暫時中斷，會自動重試；通知可能晚幾分鐘到"
-                s.mySharing?.locationLive == true -> "正在和 $partner 分享位置"
+                s.sharingPair != null -> "正在和 $partner 分享位置"
                 else -> "已連線，會即時收到 $partner 的通知"
             }
             if (!showStatus || !s.paired) return ServiceNotice(false, "小倆口", plain)
@@ -42,11 +54,11 @@ data class ServiceNotice(
                 title = partner + place?.let { " ${it.text}" }.orEmpty(),
                 text = rest.joinToString(" · ") { it.text }.ifEmpty { st.note ?: if (place != null) "" else plain },
                 big = lines.joinToString("\n").ifEmpty { null },
-                sub = if (!s.connected) "連線中斷，資料可能不是最新" else StatusText.daysTogether(s)?.let { "在一起第 $it 天" },
+                sub = locationProblem ?: if (!s.connected) "連線中斷，資料可能不是最新" else StatusText.daysTogether(s)?.let { "在一起第 $it 天" },
                 whenMs = st.updatedAt?.toEpochMilli(),
                 avatar = s.partner?.avatarUrl,
                 avatarName = partner,
-                locate = s.partnerSharing?.locationLive == true,
+                locate = s.canSeePartnerLocation,
                 hug = true,
             )
         }

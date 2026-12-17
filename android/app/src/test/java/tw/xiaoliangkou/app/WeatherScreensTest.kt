@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -142,6 +143,22 @@ class WeatherScreensTest {
         assertTrue(has("外出建議：很適合出門"))
         assertTrue(has("天氣不錯，沒什麼要特別注意的"))
         assertTrue(has("你那邊今天天氣不錯，有空出去走走吧"))
+    }
+
+    @Test fun manualRefreshKeepsResultsAndRecovers() {
+        screen()
+        assertTrue(has("33°"))
+        weather.fail = "連不到天氣資料"
+        compose.onNodeWithContentDescription("重新整理").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertTrue(has("目前顯示上次結果"))
+        assertTrue(has("33°"))
+        assertFalse(has("提醒 小雨"))
+        weather.fail = null
+        compose.onNodeWithContentDescription("重新整理").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(has("目前顯示上次結果"))
+        assertTrue(has("提醒 小雨"))
     }
 
     @Test fun cannotFetch() {

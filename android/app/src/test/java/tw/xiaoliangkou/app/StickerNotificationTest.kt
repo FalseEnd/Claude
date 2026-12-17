@@ -26,10 +26,12 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import tw.xiaoliangkou.app.core.Weather
 import tw.xiaoliangkou.app.data.Giphy
 import tw.xiaoliangkou.app.data.RealtimeClient
 import tw.xiaoliangkou.app.data.giphyHttp
 import tw.xiaoliangkou.app.service.Notifier
+import tw.xiaoliangkou.app.service.ServiceNotice
 import java.io.ByteArrayOutputStream
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -180,6 +182,23 @@ class StickerNotificationTest {
         assertNull(app.container.postNotification(comfort(51, sticker)) { true })
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(requests.isEmpty())
+    }
+
+    @Test fun revokingPermissionStopsAllNotificationUpdates() {
+        val notifier = app.container.notifier
+        val notice = ServiceNotice(status = false, title = "小倆口", text = "已連線")
+        notifier.updateService(notice)
+        assertTrue(nm.activeNotifications.any { it.id == Notifier.SERVICE_ID })
+        nm.cancelAll()
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notifier.updateService(notice)
+        notifier.show(3L, "已抵達", "早餐店", "place")
+        notifier.replied(4L, "已回覆", "收到", true)
+        notifier.showMorning(Weather.Morning("早安", listOf("今天晴天")), null, "小雨")
+        assertTrue(nm.activeNotifications.isEmpty())
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notifier.updateService(notice)
+        assertEquals(Notifier.SERVICE_ID, nm.activeNotifications.single().id)
     }
 
     @Test fun nothingWithoutNotificationPermission() {

@@ -125,8 +125,9 @@ fun HomeScreen(s: AppState, vm: AppViewModel, open: (String) -> Unit, sheet: (Sh
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "top") { TopBar(s, open) }
         item(key = "hero") { Hero(s, myMood, partnerMood, open, sheet) }
-        if (s.mySharing?.paused == true) item(key = "paused") {
-            Banner("🙈", "你暫停分享到 ${Fmt.time(s.mySharing.pausedUntilInstant!!)}，${s.partnerName} 看得到你暫停了。", Cute.colors.butter.copy(alpha = 0.35f)) {
+        val pauseEnd = s.mySharing?.pausedUntilInstant
+        if (pauseEnd != null) item(key = "paused") {
+            Banner("🙈", "你暫停分享到 ${Fmt.time(pauseEnd)}，${s.partnerName} 看得到你暫停了。", Cute.colors.butter.copy(alpha = 0.35f)) {
                 SoftButton("恢復", small = true) { vm.act("已恢復分享") { it.pauseSharing(0) } }
             }
         }
@@ -211,11 +212,12 @@ private fun Hero(s: AppState, myMood: Mood?, partnerMood: Mood?, open: (String) 
     val days = s.togetherSince?.let { Dates.daysTogether(it, LocalDate.now()) }
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val ink = if (dark) Color(0xFFFFF5E7) else Color(0xFF643E37)
-    val shared = s.partnerSharing?.locationLive == true
+    val shared = s.canSeePartnerLocation
+    val pauseEnd = s.partnerSharing?.pausedUntilInstant
     val loc = when {
         s.partnerNearby -> "${s.partnerName} 就在你身邊"
         shared -> listOfNotNull("${s.partnerName} ${Derived.partnerWhere(s)}", Derived.distanceText(s, "相距")).joinToString(" · ")
-        s.partnerSharing?.paused == true -> "${s.partnerName} 暫停分享到 ${Fmt.time(s.partnerSharing.pausedUntilInstant!!)}"
+        pauseEnd != null -> "${s.partnerName} 暫停分享到 ${Fmt.time(pauseEnd)}"
         else -> "${s.partnerName} 沒有分享位置"
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Cute.colors.card)) {
@@ -299,7 +301,8 @@ private fun PhoneCard(s: AppState, vm: AppViewModel, open: (String) -> Unit) {
 @Composable
 private fun PartnerPhone(s: AppState, vm: AppViewModel) {
     val ps = s.partnerSharing
-    val d = s.partnerStatus.device
+    val pausedUntil = ps?.pausedUntilInstant
+    val d = s.partnerStatus.device?.takeIf { s.paired && ps?.deviceLive == true && it.userId == s.partner?.id }
     PhoneHeader("${s.partnerName} 的手機", d) {
         Box {
             Avatar(s.partnerName, Cute.colors.partner, 34.dp, image = s.partner?.avatarUrl)
@@ -309,7 +312,7 @@ private fun PartnerPhone(s: AppState, vm: AppViewModel) {
     if (ps?.deviceLive != true || d == null) {
         Text(
             when {
-                ps?.paused == true -> "${s.partnerName} 暫停分享到 ${Fmt.time(ps.pausedUntilInstant!!)}，時間到會自動恢復"
+                pausedUntil != null -> "${s.partnerName} 暫停分享到 ${Fmt.time(pausedUntil)}，時間到會自動恢復"
                 ps?.shareDevice != true -> "${s.partnerName} 目前沒有分享手機狀態"
                 else -> "還沒收到手機狀態，等對方打開小倆口"
             },
@@ -334,7 +337,7 @@ private fun PartnerPhone(s: AppState, vm: AppViewModel) {
         StatTile("今日步數", d.stepsToday?.let { Fmt.int(it) } ?: "—", m, sub = if (d.stepsToday != null) "步" else "手機沒回報")
     }
     HeatTile(d, Modifier.fillMaxWidth(), mine = false)
-    val act = s.partnerStatus.location?.activity
+    val act = s.sharedLocation?.takeIf { it.point.recent() }?.activity
     StatTile(
         "位置", if (ps.locationLive) Derived.partnerWhere(s) else "沒有分享位置", Modifier.fillMaxWidth(),
         sub = Derived.distanceText(s, "距離你") ?: "—",
@@ -472,12 +475,12 @@ private fun HeatTile(d: DeviceStatus, modifier: Modifier, mine: Boolean) {
     )
 }
 
-/** 網路：Wi-Fi 或行動網路，下面是所在的標點或網速（電信寫在上面的手機資訊裡，連 Wi-Fi 時也看得到） */
+/** 網路：Wi-Fi 或行動網路，下面是估計網速（電信寫在上面的手機資訊裡，連 Wi-Fi 時也看得到） */
 @Composable
 private fun NetworkTile(d: DeviceStatus, modifier: Modifier) {
     StatTile(
         "網路", when (d.network) { "wifi" -> "Wi-Fi"; "cellular" -> "行動網路"; else -> "離線" }, modifier,
-        sub = d.networkLabel ?: when (d.network) { "wifi", "cellular" -> "已連線"; else -> "沒有網路" },
+        sub = d.networkSpeed ?: when (d.network) { "wifi", "cellular" -> "已連線"; else -> "沒有網路" },
         labelIcon = { Icon(when (d.network) { "wifi" -> Icons.Rounded.Wifi; "cellular" -> Icons.Rounded.SignalCellularAlt; else -> Icons.Rounded.WifiOff }, null, tint = Cute.colors.me, modifier = Modifier.size(14.dp)) },
     )
 }
@@ -553,7 +556,7 @@ private fun NameAndTime(name: String, time: String?) {
 
 @Composable
 private fun QuickActions(s: AppState, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
-    val pending = s.partnerExpenses.count { it.waitingForGuess }
+    val pending = Derived.visiblePartnerExpenses(s).count { it.waitingForGuess }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Cute.colors.card)
         .padding(horizontal = 5.dp, vertical = 4.dp)) {
         Quick(R.drawable.shortcut_comfort, "安撫", Modifier.weight(1f)) { sheet(SheetSpec.Comfort()) }

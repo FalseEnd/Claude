@@ -147,8 +147,13 @@ sealed interface SheetSpec {
     data object ParseTest : SheetSpec
     data object Avatar : SheetSpec
     /** [name]：從地圖搜尋新增時，先填好的名稱 */
-    data class PlaceEdit(val id: String?, val lat: Double, val lng: Double, val name: String = "") : SheetSpec
-    data class EventEdit(val id: String?, val date: LocalDate) : SheetSpec
+    data class PlaceEdit(val id: String?, val lat: Double, val lng: Double, val name: String = "", val relocating: Boolean = false) : SheetSpec
+    data class EventEdit(
+        val id: String?,
+        val date: LocalDate,
+        val initialPlace: String = "",
+        val initialPlaceId: String? = null,
+    ) : SheetSpec
     data class AnniversaryEdit(val id: String?) : SheetSpec
     data class PeriodEdit(val forPartner: Boolean) : SheetSpec
     data class NoteEdit(val id: String?) : SheetSpec
@@ -181,7 +186,8 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
     val s by vm.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val hearts = rememberHeartBurst()
-    var banner by remember { mutableStateOf<Banner?>(null) }
+    var banner by remember(repo) { mutableStateOf<Banner?>(null) }
+    var bannerVisible by remember(repo) { mutableStateOf(false) }
     var pendingRoute by remember { mutableStateOf<String?>(null) }
     val pendingInvite by vm.container.pendingInvite.collectAsState()
 
@@ -190,12 +196,13 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
     }
     LaunchedEffect(vm) { vm.hearts.collect { hearts.burst() } }
     LaunchedEffect(vm) { vm.container.notices.collect { vm.toast(it) } }
-    LaunchedEffect(vm) {
+    LaunchedEffect(vm, repo) {
         vm.banners.collectLatest { b ->
             banner = b
+            bannerVisible = true
             if (b.kind == "comfort") hearts.burst(0.5f, 0.35f, 22)
             delay(4500)
-            banner = null
+            bannerVisible = false
         }
     }
     LaunchedEffect(deepLink) { if (deepLink != null) { pendingRoute = deepLink; onDeepLinkHandled() } }
@@ -212,8 +219,10 @@ fun XlkRoot(vm: AppViewModel, deepLink: String?, onDeepLinkHandled: () -> Unit) 
         }
         Box(Modifier.statusBarsPadding().padding(top = 8.dp)) {
             val b = banner
-            BannerCard(b != null, bannerEmoji(b?.kind ?: ""), b?.title ?: "", b?.body) {
-                pendingRoute = b?.route; banner = null
+            BannerCard(bannerVisible, bannerEmoji(b?.kind ?: ""), b?.title ?: "", b?.body,
+                onDismiss = { bannerVisible = false }) {
+                pendingRoute = b?.route
+                bannerVisible = false
             }
         }
         HeartBurstOverlay(hearts)
@@ -296,6 +305,8 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
     // 從通知、存好的約會指定日曆要看哪天：跳過去一次就清掉（之後再進日曆照樣從今天開始）。
     // 第二個值讓同一天再指定一次也會跳
     var calendarJump by remember { mutableStateOf<Pair<LocalDate, Long>?>(null) }
+    var mapPlace by remember(s.couple?.id) { mutableStateOf<Pair<String, String?>?>(null) }
+    var returnToDate by rememberSaveable(s.myId, s.couple?.id) { mutableStateOf(false) }
     val tabIds = TABS.map { it.first }
     val reselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
     val open: (String) -> Unit = { target ->
@@ -318,10 +329,14 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
             }
             else -> target
         }
-        if (r in tabIds) nav.navigate(r) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+        if (r in tabIds) {
+            // 日曆開地圖也使用分頁切換，否則儲存日曆的返回堆疊時會把地圖一起存回去。
+            if (r != "map") returnToDate = false
+            if (nav.currentDestination?.route != r) nav.navigate(r) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         } else nav.navigate(r) { launchSingleTop = true }
     }
     val back: () -> Unit = { nav.popBackStack() }
@@ -346,15 +361,26 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
                 popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { it / 10 } },
             ) {
                 composable("home") { HomeScreen(s, vm, open, showSheet) }
-                composable("map") { MapScreen(s, vm, showSheet) }
+                composable("map") {
+                    MapScreen(s, vm, showSheet, initialPlace = mapPlace?.first, initialPlaceId = mapPlace?.second,
+                        onPlaceHandled = { mapPlace = null },
+                        onSharing = { open("privacy") }, backToDate = if (returnToDate) ({ open("calendar") }) else null)
+                }
                 composable("money") { MoneyScreen(s, vm, showSheet) }
-                composable("calendar") { CalendarScreen(s, vm, showSheet, calendarJump?.first, calendarJump?.second ?: 0L) { calendarJump = null } }
+                composable("calendar") {
+                    CalendarScreen(s, vm, showSheet, calendarJump?.first, calendarJump?.second ?: 0L,
+                        onMap = { address, id ->
+                            mapPlace = address to id
+                            returnToDate = true
+                            open("map")
+                        }) { calendarJump = null }
+                }
                 composable("more") { MoreScreen(s, vm, showSheet, open) }
                 composable("mood") { MoodScreen(s, vm, back = back) }
                 composable("anniv") { AnniversaryScreen(s, vm, back, showSheet) }
                 composable("cycle") { CycleScreen(s, vm, back, showSheet) }
                 composable("history") { HistoryScreen(s, vm, back) }
-                composable("privacy") { PrivacyScreen(s, vm, back) }
+                composable("privacy") { PrivacyScreen(s, vm, permissions = { open("permissions") }, back = back) }
                 composable("notif") { NotificationScreen(s, vm, back) }
                 composable("widgets") { WidgetsScreen(s, vm, back) }
                 composable("profile") { MyProfileScreen(s, vm, back) }
@@ -372,7 +398,13 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
         }
     }
 
-    sheet?.let { current -> SheetHost(s, vm, current, close = { sheet = null }) { calendarJump = it to System.nanoTime() } }
+    sheet?.let { current ->
+        SheetHost(s, vm, current, close = { if (sheet == current) sheet = null },
+            onPlaceSaved = { if (sheet == current) mapPlace = "" to it }) { day ->
+            if (current is SheetSpec.EventEdit && current.initialPlace.isNotBlank()) open("calendar/$day")
+            else calendarJump = day to System.nanoTime()
+        }
+    }
 }
 
 /** 還沒配對也能用的頁面（都有「還沒配對」的版本）；桌面的備忘錄小工具點了會到「memos」 */
@@ -408,9 +440,11 @@ private fun UnpairedScaffold(vm: AppViewModel, pendingRoute: String?, routeHandl
 
 /** 打開的底部面板。[onEventSaved]：存好約會後日曆跳到那天 */
 @Composable
-private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, current: SheetSpec, close: () -> Unit, onEventSaved: (LocalDate) -> Unit) = key(current) {
-    // 會寫一大段字、放照片和語音的面板：還沒儲存就滑掉、點外面、按返回時先問一下
-    val guarded = current is SheetSpec.DayEntryEdit || current is SheetSpec.MemoEdit || current is SheetSpec.NoteEdit
+private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, current: SheetSpec,
+    close: () -> Unit, onPlaceSaved: (String) -> Unit = {}, onEventSaved: (LocalDate) -> Unit) = key(current) {
+    // 有填資料的面板，滑掉、點外面或按返回時先確認。
+    val guarded = current is SheetSpec.DayEntryEdit || current is SheetSpec.MemoEdit || current is SheetSpec.NoteEdit ||
+        current is SheetSpec.EventEdit || current is SheetSpec.PlaceEdit || current is SheetSpec.ExpenseEdit
     XlkSheet(guarded, close) {
         when (current) {
             is SheetSpec.Comfort -> ComfortSheet(s, vm, replyTo = current.replyTo, close = close)
@@ -419,8 +453,9 @@ private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, cu
             is SheetSpec.ExpenseView -> ExpenseViewSheet(s, current.id, close)
             SheetSpec.ParseTest -> ParseTestSheet(vm, close)
             SheetSpec.Avatar -> AvatarSheet(s, vm, close)
-            is SheetSpec.PlaceEdit -> PlaceSheet(s, vm, current.id, current.lat, current.lng, current.name, close)
-            is SheetSpec.EventEdit -> EventSheet(s, vm, current.id, current.date) { onEventSaved(current.date); close() }
+            is SheetSpec.PlaceEdit -> PlaceSheet(s, vm, current.id, current.lat, current.lng, current.name, current.relocating, onPlaceSaved, close)
+            is SheetSpec.EventEdit -> EventSheet(s, vm, current.id, current.date, current.initialPlace,
+                current.initialPlaceId, onSaved = onEventSaved, close = close)
             is SheetSpec.AnniversaryEdit -> AnniversarySheet(s, vm, current.id, close)
             is SheetSpec.PeriodEdit -> PeriodSheet(vm, current.forPartner, close)
             is SheetSpec.NoteEdit -> NoteSheet(s, vm, current.id, close)

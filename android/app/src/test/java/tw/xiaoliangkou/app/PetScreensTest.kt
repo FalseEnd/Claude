@@ -218,7 +218,7 @@ class PetScreensTest {
     @Config(qualifiers = "zh-rTW-w360dp-h720dp-xhdpi")
     @Test fun smallPhoneKeepsActionsAndPickerReachableAndBackClosesTheTrayFirst() {
         var exited = false
-        show(afternoon) { PetScreen(demo.state.value, vm, back = { exited = true }, open = {}) }
+        show(afternoon) { PetScreen(demo.state.collectAsStateValue(), vm, back = { exited = true }, open = {}) }
         compose.onNodeWithText("梳毛").assertIsDisplayed()
         compose.onNodeWithText("餵食").performClick()
         compose.mainClock.advanceTimeBy(600)
@@ -277,7 +277,7 @@ class PetScreensTest {
     // 360 × 640 dp portrait with a 24 dp status bar and a 48 dp navigation bar.
     @Config(qualifiers = "zh-rTW-w360dp-h568dp-xhdpi")
     @Test fun shortScreenKeepsTheRoomInPlaceAcrossBothTrays() {
-        show(afternoon) { PetScreen(demo.state.value, vm, {}, {}) }
+        show(afternoon) { PetScreen(demo.state.collectAsStateValue(), vm, {}, {}) }
         fun roomBounds() = compose.onNodeWithContentDescription("摸摸麻糬").fetchSemanticsNode().boundsInRoot
         val original = roomBounds()
         listOf("餵食" to "小魚乾", "陪玩" to "雷射筆").forEach { (action, option) ->
@@ -293,7 +293,7 @@ class PetScreensTest {
 
     @Config(qualifiers = "zh-rTW-w320dp-h600dp-xhdpi", fontScale = 1.35f)
     @Test fun compactPickerShowsChoicesWithoutLosingTheAnimal() {
-        show(afternoon) { PetScreen(demo.state.value, vm, {}, {}) }
+        show(afternoon) { PetScreen(demo.state.collectAsStateValue(), vm, {}, {}) }
         compose.onNodeWithText("陪玩").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("雷射筆").assertIsDisplayed()

@@ -63,7 +63,7 @@ object Geo {
         val dLat = (lat2 - lat1) * rad
         val dLng = (lng2 - lng1) * rad
         val h = sin(dLat / 2) * sin(dLat / 2) + cos(lat1 * rad) * cos(lat2 * rad) * sin(dLng / 2) * sin(dLng / 2)
-        return 2 * r * asin(sqrt(h))
+        return 2 * r * asin(sqrt(h.coerceIn(0.0, 1.0)))
     }
 
     /** ([lat], [lng]) 在哪些標點的半徑裡（示範模式開始時、改了標點時用） */

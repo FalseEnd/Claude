@@ -126,6 +126,70 @@ select test.ok(public.app_update_couple('{"togetherSince": "2024-02-14"}')->>'to
 select test.ok(test.error_of($$select public.app_update_couple('{"togetherSince": "infinity"}')$$) like '23514:%',
                'together_since cannot be infinity');
 
+-- 地圖、日曆和帳本共用的 RPC。用獨立的一組標點，避免影響後面檢查的通知和筆數。
+savepoint map_and_calendar;
+do $$
+declare
+  month_start timestamp := date_trunc('year', now() at time zone 'Asia/Taipei') + interval '3 years 1 month';
+  first_day timestamptz := month_start at time zone 'Asia/Taipei';
+  next_month timestamptz := (month_start + interval '1 month') at time zone 'Asia/Taipei';
+  month_query jsonb := jsonb_build_object('from', first_day, 'to', next_month);
+  pin uuid;
+  other_pin uuid;
+  invitation uuid;
+  fix jsonb;
+  ledger jsonb;
+begin
+  perform test.login(test.id('zhe'));
+  perform test.ok(public.app_update_sharing('{"location":true,"expenses":true,"hiddenCategories":["fun"]}')->>'shareLocation' = 'true',
+                  'sharing response reflects the location flag');
+  perform test.ok(public.app_report_location(jsonb_build_object('lat',25.0371,'lng',121.5512,'accuracyM',20,
+                  'recordedAt',now() - interval '5 minutes'))->>'ok' = 'true', 'position report accepted');
+  perform public.app_create_expense('{"amount":110,"merchant":"晚餐","category":"food"}');
+  perform public.app_create_expense('{"amount":180,"merchant":"電影","category":"fun"}');
+  pin := (public.app_create_place('{"name":"河畔","lat":25.03,"lng":121.53,"radiusM":150,"watch":"partner"}')->>'id')::uuid;
+  other_pin := (public.app_create_place('{"name":"河畔","lat":25.02,"lng":121.58,"radiusM":100,"watch":"both"}')->>'id')::uuid;
+  perform test.ok(pin <> other_pin, 'pins with the same name have independent ids');
+  invitation := (public.app_create_event(jsonb_build_object('placeId',pin,'locationText','河畔',
+                 'title','一起散步','startsAt',first_day))->>'id')::uuid;
+  perform public.app_create_event(jsonb_build_object('title','隔月','startsAt',next_month));
+
+  perform test.login(test.id('yu'));
+  fix := public.app_partner_status()->'location';
+  perform test.ok((fix->>'recordedAt')::timestamptz = now() - interval '5 minutes', 'cached GPS keeps its sample time');
+  perform test.ok((fix->>'accuracyM')::real = 20, 'partner can read reported accuracy');
+  ledger := public.app_partner_expenses();
+  perform test.ok(jsonb_array_length(ledger) = 1, 'partner ledger excludes hidden categories');
+  perform test.ok(ledger->0->>'merchant' = '晚餐', 'partner ledger returns only permitted shops');
+  perform test.ok(jsonb_array_length(public.app_events()) = 0, 'distant dates need a separate month query');
+  perform test.ok(jsonb_array_length(public.app_events(month_query)) = 1, 'Taipei month includes start and excludes end');
+  perform test.ok(public.app_events(month_query)->0->>'placeId' = pin::text, 'date keeps the selected pin id');
+  perform public.app_update_place(jsonb_build_object('id',pin,'name','散步入口','lat',25.051,'lng',121.526,'radiusM',100));
+
+  perform test.login(test.id('zhe'));
+  perform test.ok((select name = '散步入口' and lat = 25.051 and lng = 121.526 from public.places where id = pin),
+                  'moved pin reaches the other account');
+  perform test.ok((select name = '河畔' and lat = 25.02 from public.places where id = other_pin), 'namesake is unchanged');
+  perform test.ok(public.app_pause_sharing('{"minutes":60}')->>'pausedUntil' is not null, 'pause response has an end time');
+  perform test.login(test.id('yu'));
+  perform test.ok(public.app_partner_status()->>'location' is null, 'paused position hidden');
+  perform test.ok(jsonb_array_length(public.app_partner_expenses()) = 0, 'paused ledger hidden');
+
+  perform test.login(test.id('zhe'));
+  perform test.ok(public.app_pause_sharing('{"minutes":0}')->>'pausedUntil' is null, 'resuming clears the end time');
+  perform public.app_update_sharing('{"location":false}');
+  perform public.app_delete_place(jsonb_build_object('id',pin));
+  perform test.login(test.id('yu'));
+  perform test.ok(public.app_partner_status()->>'location' is null, 'disabled position hidden');
+  perform test.ok((select place_id is null and location_text = '河畔' from public.events where id = invitation),
+                  'deleting a pin leaves only the original location text');
+  perform test.login(test.id('mia'));
+  perform test.ok(jsonb_array_length(public.app_events(month_query)) = 0, 'outsider cannot read the distant date');
+  perform test.ok(jsonb_array_length(public.app_places()) = 0, 'outsider cannot read pins');
+end $$;
+rollback to map_and_calendar;
+release savepoint map_and_calendar;
+
 -- ---------------------------------------------------------------- 分享與暫停
 select test.login(test.id('zhe'));
 update public.sharing_settings set share_location = true, share_device = true, share_expenses = true, hidden_categories = '{fun}'

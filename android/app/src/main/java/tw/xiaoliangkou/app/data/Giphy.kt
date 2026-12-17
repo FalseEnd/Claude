@@ -2,12 +2,9 @@ package tw.xiaoliangkou.app.data
 
 import android.os.Build
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -18,8 +15,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /** GIPHY 的兩種圖：貼圖（透明背景）、一般的 GIF */
 enum class GiphyKind(val path: String) { STICKERS("stickers"), GIFS("gifs") }
@@ -153,22 +148,8 @@ class Giphy(
     }
 
     /** 在 OkHttp 的執行緒讀完回應；協程取消（逾時、換了關鍵字）時連線跟著取消 */
-    private suspend fun <T> fetch(url: HttpUrl, read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
-        val call = http.newCall(Request.Builder().url(url).build())
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
-            override fun onResponse(call: Call, response: Response) {
-                val r = try {
-                    response.use(read)
-                } catch (e: Exception) {
-                    cont.resumeWithException(e)
-                    return
-                }
-                cont.resume(r)
-            }
-        })
-    }
+    private suspend fun <T> fetch(url: HttpUrl, read: (Response) -> T): T =
+        http.newCall(Request.Builder().url(url).build()).awaitRead(read)
 
     companion object {
         private const val API = "https://api.giphy.com/v1"

@@ -625,7 +625,8 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
 
     override suspend fun locatePartner(): Boolean { publishStatus(); return true }
 
-    override suspend fun savePlace(id: String?, body: JsonObject) {
+    override suspend fun savePlace(id: String?, body: JsonObject): String {
+        val placeId = id ?: UUID.randomUUID().toString()
         fun s(k: String) = body[k]?.jsonPrimitive?.contentOrNull
         fun d(k: String) = body[k]?.jsonPrimitive?.doubleOrNull
         fun i(k: String) = body[k]?.jsonPrimitive?.intOrNull
@@ -633,7 +634,7 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
         val watch = when (s("watch")) { "me" -> ME; "both" -> null; "partner" -> PARTNER; else -> "keep" }
         _state.update { st ->
             if (id == null) {
-                val p = Place(UUID.randomUUID().toString(), name = s("name") ?: "新標點", icon = s("icon") ?: "pin", lat = d("lat") ?: 25.04, lng = d("lng") ?: 121.56,
+                val p = Place(placeId, name = s("name") ?: "新標點", icon = s("icon") ?: "pin", lat = d("lat") ?: 25.04, lng = d("lng") ?: 121.56,
                     radiusM = i("radiusM") ?: 150, notifyArrive = b("notifyArrive") ?: true, notifyLeave = b("notifyLeave") ?: true,
                     watchUser = if (watch == "keep") PARTNER else watch, createdBy = ME)
                 st.copy(places = st.places + p)
@@ -646,9 +647,16 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
             })
         }
         fenceTracker = GeofenceTracker(Geo.containing(fences(), lat, lng))
+        return placeId
     }
 
-    override suspend fun deletePlace(id: String) = _state.update { it.copy(places = it.places.filterNot { p -> p.id == id }) }
+    override suspend fun deletePlace(id: String) {
+        _state.update { st ->
+            st.copy(places = st.places.filterNot { it.id == id },
+                events = st.events.map { if (it.placeId == id) it.copy(placeId = null) else it })
+        }
+        fenceTracker = GeofenceTracker(Geo.containing(fences(), lat, lng))
+    }
 
     override suspend fun saveExpense(id: String?, body: JsonObject) {
         fun s(k: String) = body[k]?.jsonPrimitive?.contentOrNull
@@ -752,7 +760,7 @@ class DemoRepository(private val scope: CoroutineScope) : CoupleRepository {
     override suspend fun saveEvent(id: String?, body: JsonObject) {
         fun s(k: String) = body[k]?.jsonPrimitive?.contentOrNull
         val ev = DateEvent(id ?: UUID.randomUUID().toString(), createdBy = ME, title = s("title") ?: "約會", startsAt = s("startsAt") ?: iso(),
-            locationText = s("locationText"), note = s("note"), status = "proposed",
+            placeId = s("placeId"), locationText = s("locationText"), note = s("note"), status = "proposed",
             remindMinutes = (body["remindMinutes"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.intOrNull } ?: listOf(60))
         _state.update { st -> st.copy(events = st.events.filterNot { it.id == ev.id } + ev) }
         log(activity("event_created", ME, now(), "title" to ev.title, "starts_at" to ev.startsAt))

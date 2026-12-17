@@ -22,6 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
@@ -59,6 +62,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import tw.xiaoliangkou.app.data.LatLng
+import kotlin.math.roundToInt
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.launch
@@ -76,6 +83,7 @@ import tw.xiaoliangkou.app.data.GiphySearcher
 import tw.xiaoliangkou.app.data.InviteLink
 import tw.xiaoliangkou.app.data.SettingsStore
 import tw.xiaoliangkou.app.data.Supabase
+import tw.xiaoliangkou.app.service.Locator
 import tw.xiaoliangkou.app.service.MorningWeather
 import tw.xiaoliangkou.app.service.ServiceNotice
 import tw.xiaoliangkou.app.ui.AppViewModel
@@ -192,9 +200,48 @@ fun MoreScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit = {}, o
     )
 }
 
+@Composable
+private fun SharingPill(label: String, enabled: Boolean, paused: Boolean = false) {
+    val icon = when {
+        !enabled -> Icons.Rounded.Lock
+        paused -> Icons.Rounded.PauseCircle
+        else -> Icons.Rounded.CheckCircle
+    }
+    val status = when {
+        !enabled -> "關閉"
+        paused -> "暫停"
+        else -> "開啟"
+    }
+    val color = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        paused -> Cute.colors.butter.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    Pill("$label · $status", color, icon = icon, maxLines = 2)
+}
+
+/** 分享設定和 Android 權限分開顯示。只有點進權限頁才可更改手機權限。 */
+@Composable
+private fun LocationAccessHint(permissions: () -> Unit) {
+    val context = LocalContext.current
+    fun read(): String? = when (Locator.status(context)) {
+        Locator.Status.NO_PERMISSION -> "分享已開啟，尚未取得定位權限。"
+        Locator.Status.OFF -> "手機定位已關閉，暫時無法更新位置。"
+        Locator.Status.OK -> if (!Locator.hasFine(context)) "目前使用概略位置，小範圍的抵達提醒可能不準。" else null
+    }
+    var hint by remember(context) { mutableStateOf(read()) }
+    ObserveLocationSettings { hint = read() }
+    hint?.let { text ->
+        Column(Modifier.fillMaxWidth().background(Cute.colors.meSoft, RoundedCornerShape(18.dp)).padding(12.dp)) {
+            TidyText(text, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = permissions, modifier = Modifier.align(Alignment.End)) { Text("查看定位權限") }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PrivacyScreen(s: AppState, vm: AppViewModel, back: () -> Unit) {
+fun PrivacyScreen(s: AppState, vm: AppViewModel, permissions: (() -> Unit)? = null, back: () -> Unit) {
     val sh = s.mySharing
     fun set(key: String, v: Boolean) = vm.act("已${if (v) "開啟" else "關閉"}，${s.partnerName} 會收到通知") { it.updateSharing(buildJsonObject { put(key, v) }) }
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -203,6 +250,7 @@ fun PrivacyScreen(s: AppState, vm: AppViewModel, back: () -> Unit) {
         item {
             CuteCard {
                 ToggleRow("位置", sh?.shareLocation == true, "即時位置、抵達與離開標點", "📍") { set("location", it) }
+                if (!s.demo && sh?.locationLive == true && permissions != null) LocationAccessHint(permissions)
                 ToggleRow("手機狀態", sh?.shareDevice == true, "電量、網路、電信、螢幕、步數、手機名稱", "🔋") { set("device", it) }
                 ToggleRow("開銷", sh?.shareExpenses == true, "自動記帳（不給看、禮物模式除外）", "💰") { set("expenses", it) }
                 ToggleRow("心情", sh?.shareMood == true, "你設定的心情與備註", "😊") { set("mood", it) }
@@ -214,7 +262,7 @@ fun PrivacyScreen(s: AppState, vm: AppViewModel, back: () -> Unit) {
             CuteCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("暫停分享", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (sh?.paused == true) Pill("到 ${Fmt.time(sh.pausedUntilInstant!!)}", Cute.colors.butter.copy(alpha = 0.4f))
+                    sh?.pausedUntilInstant?.let { Pill("到 ${Fmt.time(it)}", Cute.colors.butter.copy(alpha = 0.4f)) }
                 }
                 Text("暫停位置、手機狀態與開銷。${s.partnerName} 會看到「暫停中」與恢復時間，不會以為你失聯。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (sh?.paused == true) CuteButton("立即恢復", Modifier.fillMaxWidth()) { vm.act("已恢復分享") { it.pauseSharing(0) } }
@@ -246,14 +294,20 @@ fun PrivacyScreen(s: AppState, vm: AppViewModel, back: () -> Unit) {
         }
         item { SectionTitle("${s.partnerName} 分享給我") }
         item {
-            val ps = s.partnerSharing
+            val ps = s.partnerSharing?.takeIf { it.userId == s.partner?.id }
             CuteCard {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("位置" to ps?.shareLocation, "手機狀態" to ps?.shareDevice, "開銷" to ps?.shareExpenses, "心情" to ps?.shareMood, "經期" to ps?.shareCycle).forEach { (l, on) ->
-                        Pill((if (on == true) "✅ " else "⛔ ") + l, if (on == true) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                if (ps == null) {
+                    TidyText("還沒收到對方的分享設定", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SharingPill("位置", ps.shareLocation, ps.paused)
+                        SharingPill("手機狀態", ps.shareDevice, ps.paused)
+                        SharingPill("開銷", ps.shareExpenses, ps.paused)
+                        SharingPill("心情", ps.shareMood)
+                        SharingPill("經期", ps.shareCycle)
                     }
+                    ps.pausedUntilInstant?.let { Text("${s.partnerName} 暫停分享到 ${Fmt.time(it)}", style = MaterialTheme.typography.bodyMedium) }
                 }
-                if (ps?.paused == true) Text("${s.partnerName} 暫停分享到 ${Fmt.time(ps.pausedUntilInstant!!)}", style = MaterialTheme.typography.bodyMedium)
                 TidyText("只能由 ${s.partnerName} 在自己的手機上更改。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -666,50 +720,94 @@ fun DemoConsole(s: AppState, vm: AppViewModel, back: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlaceSheet(s: AppState, vm: AppViewModel, id: String?, lat: Double, lng: Double, presetName: String = "", close: () -> Unit) {
+fun PlaceSheet(s: AppState, vm: AppViewModel, id: String?, lat: Double, lng: Double, presetName: String = "",
+    relocating: Boolean = false, onSaved: (String) -> Unit = {}, close: () -> Unit) {
     val p = id?.let { x -> s.places.firstOrNull { it.id == x } }
-    var name by remember { mutableStateOf(p?.name ?: presetName.take(20)) }
-    var icon by remember { mutableStateOf(p?.icon ?: "heart") }
-    var radius by remember { mutableFloatStateOf((p?.radiusM ?: 150).toFloat()) }
-    var watch by remember { mutableStateOf(when (p?.watchUser) { null -> if (p == null) "partner" else "both"; s.myId -> "me"; else -> "partner" }) }
-    var arrive by remember { mutableStateOf(p?.notifyArrive ?: true) }
-    var leave by remember { mutableStateOf(p?.notifyLeave ?: true) }
+    if (id != null && p == null) {
+        LaunchedEffect(id) { vm.toast("這個標點已不存在"); close() }
+        return
+    }
+    val point = if (relocating || p == null) LatLng(lat, lng) else LatLng(p.lat, p.lng)
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val originalWatch = when (p?.watchUser) {
+        null -> if (p == null) "partner" else "both"
+        s.myId -> "me"
+        else -> "partner"
+    }
+    var name by rememberSaveable { mutableStateOf(p?.name ?: presetName.take(20)) }
+    var icon by rememberSaveable { mutableStateOf(p?.icon ?: "heart") }
+    var radius by rememberSaveable { mutableFloatStateOf((p?.radiusM ?: 150).toFloat()) }
+    var watch by rememberSaveable { mutableStateOf(originalWatch) }
+    var arrive by rememberSaveable { mutableStateOf(p?.notifyArrive ?: true) }
+    var leave by rememberSaveable { mutableStateOf(p?.notifyLeave ?: true) }
+    tw.xiaoliangkou.app.ui.SheetDraftGuard(
+        relocating || name != (p?.name ?: presetName.take(20)) || icon != (p?.icon ?: "heart") ||
+            radius != (p?.radiusM ?: 150).toFloat() || watch != originalWatch ||
+            arrive != (p?.notifyArrive ?: true) || leave != (p?.notifyLeave ?: true)
+    )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (p == null) "新增標點" else "編輯標點", style = MaterialTheme.typography.titleLarge)
+        Text(if (p == null) "新增標點" else if (relocating) "移動標點" else "編輯標點",
+            style = MaterialTheme.typography.titleLarge)
+        if (relocating) TidyText("儲存後，兩人的地圖和進出通知都會改用新位置。",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         CuteField(name, { name = it.take(20) }, "名稱", placeholder = "例如：公司、學校、我家")
-        // 圖示一排放不下時換行：預設的 💗、📍 不會被擠出畫面
+        TidyText(if (point.valid) point.coordinatesText() else "位置無效，請重新選點",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val descriptions = mapOf("home" to "住家", "work" to "公司", "school" to "學校",
+            "gym" to "健身房", "cafe" to "咖啡店", "food" to "餐廳", "shop" to "商店", "heart" to "愛心", "pin" to "圖釘")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Catalog.placeIcons.forEach { k ->
-                Text(
-                    placeEmoji(k), style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                        .background(if (icon == k) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                        .bouncyClick { icon = k }
-                        .padding(6.dp),
-                )
+                IllustratedIcon(placeEmoji(k), Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
+                    .background(if (icon == k) MaterialTheme.colorScheme.primaryContainer else Cute.colors.card)
+                    .semantics { selected = icon == k }
+                    .bouncyClick { icon = k }.padding(8.dp), descriptions[k])
             }
         }
         Text("範圍半徑 ${radius.toInt()} 公尺", style = MaterialTheme.typography.labelLarge)
-        Slider(radius, { radius = (it / 10).toInt() * 10f }, valueRange = 50f..500f, colors = cuteSlider())
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(50, 100, 150, 300, 500).forEach { meters ->
+                ChoiceChip("${meters}m", radius.toInt() == meters) { radius = meters.toFloat() }
+            }
+        }
+        Slider(radius, { radius = it.roundToInt().toFloat() }, valueRange = 50f..500f, steps = 44, colors = cuteSlider())
         Text("偵測誰", style = MaterialTheme.typography.labelLarge)
         Segmented(listOf("partner" to s.partnerName, "me" to "我", "both" to "兩個人"), watch) { watch = it }
         CuteCard(color = MaterialTheme.colorScheme.surfaceVariant, padding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             ToggleRow("抵達時通知", arrive, emoji = "🏁") { arrive = it }
-            ToggleRow("離開時通知", leave, emoji = "👋") { leave = it }
+            ToggleRow("離開時通知", leave, emoji = "departure") { leave = it }
         }
         TidyText(
             if (watch == "me") "你進出這裡時 ${s.partnerName} 會收到通知。" else "${s.partnerName} 會收到「你新增了這個標點」的通知，看得到範圍與通知設定。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        CuteButton("儲存", Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !vm.busy) {
+        CuteButton("儲存", Modifier.fillMaxWidth(), enabled = point.valid && name.isNotBlank() && !vm.busy) {
             val body = buildJsonObject {
                 put("name", name.trim()); put("icon", icon); put("radiusM", radius.toInt()); put("watch", watch)
                 put("notifyArrive", arrive); put("notifyLeave", leave)
-                if (p == null) { put("lat", lat); put("lng", lng) }
+                if (p == null || relocating) { put("lat", point.lat); put("lng", point.lng) }
             }
-            vm.act(if (p == null && watch != "me") "已新增，並通知 ${s.partnerName}" else "已儲存", onDone = close) { it.savePlace(id, body) }
+            vm.act(if (p == null && watch != "me") "已新增，並通知 ${s.partnerName}" else "已儲存", onDone = close) { repo ->
+                val savedId = repo.savePlace(id, body)
+                if (vm.repo.value === repo && (p == null || relocating)) onSaved(savedId)
+            }
         }
-        if (p != null) SoftButton("刪除標點", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { vm.act("已刪除", onDone = close) { it.deletePlace(p.id) } }
+        if (p != null) {
+            SoftButton("刪除標點", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { deleting = true }
+            if (deleting) ConfirmRemoval("標點", p.name, { deleting = false }) {
+                deleting = false
+                vm.act("已刪除", onDone = close) { it.deletePlace(p.id) }
+            }
+        }
     }
 }
 
+
+@Composable
+internal fun ConfirmRemoval(kind: String, name: String, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel,
+        title = { Text("刪除$kind？") },
+        text = { TidyText("「$name」刪除後無法復原。") },
+        confirmButton = { TextButton(onClick = confirm) { Text("確認刪除", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = cancel) { Text("取消") } },
+    )
+}

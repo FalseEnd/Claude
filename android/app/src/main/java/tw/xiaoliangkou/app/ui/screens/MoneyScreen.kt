@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.MaterialTheme
@@ -34,8 +36,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,32 +86,126 @@ import tw.xiaoliangkou.app.ui.components.bouncyClick
 import tw.xiaoliangkou.app.ui.theme.Cute
 import java.time.LocalDate
 
+internal data class LedgerFilter(
+    val period: String = "30",
+    val text: String = "",
+    val category: String = "",
+) {
+    val active get() = period != "30" || text.isNotBlank() || category.isNotEmpty()
+    val periodLabel get() = when (period) { "month" -> "本月"; "7" -> "近 7 天"; else -> "近 30 天" }
+
+    /** 依手機當地日期分組及篩選，涵蓋第一天的整天，跨月、夏令時間也一致。 */
+    fun filter(rows: List<Expense>, today: LocalDate = LocalDate.now()): List<Expense> {
+        val first = when (period) {
+            "month" -> today.withDayOfMonth(1)
+            "7" -> today.minusDays(6)
+            else -> today.minusDays(29)
+        }
+        val q = text.trim()
+        return rows.filter { row ->
+            Fmt.localDate(row.time) in first..today && (category.isEmpty() || row.category == category) &&
+                (q.isEmpty() || row.merchant.contains(q, ignoreCase = true) || Catalog.category(row.category).label.contains(q))
+        }
+    }
+
+    companion object {
+        val saver = Saver<LedgerFilter, List<String>>(
+            save = { listOf(it.period, it.text, it.category) },
+            restore = { LedgerFilter(it[0], it[1], it[2]) },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LedgerControls(value: LedgerFilter, change: (LedgerFilter) -> Unit, close: () -> Unit) {
+    CuteCard {
+        Segmented(listOf("7" to "近 7 天", "30" to "近 30 天", "month" to "本月"), value.period) {
+            change(value.copy(period = it))
+        }
+        CuteField(value.text, { change(value.copy(text = it.take(60))) }, "搜尋商家或類別", placeholder = "輸入店名或消費項目")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChoiceChip("全部", value.category.isEmpty()) { change(value.copy(category = "")) }
+            Catalog.categories.forEach { item ->
+                ChoiceChip(item.label, value.category == item.key, item.emoji) {
+                    change(value.copy(category = if (item.key == value.category) "" else item.key))
+                }
+            }
+        }
+        Row {
+            TextButton(onClick = { change(LedgerFilter()) }, enabled = value.active) { Text("清除篩選") }
+            SoftButton("查看結果", Modifier.weight(1f), small = true, onClick = close)
+        }
+    }
+}
+
 @Composable
 fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
-    var who by remember { mutableStateOf("partner") }
+    var who by rememberSaveable(s.myId, s.couple?.id) { mutableStateOf(if (s.paired) "partner" else "me") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var own by rememberSaveable(s.myId, stateSaver = LedgerFilter.saver) { mutableStateOf(LedgerFilter()) }
+    var other by rememberSaveable(s.couple?.id, s.canSeePartnerExpenses, stateSaver = LedgerFilter.saver) { mutableStateOf(LedgerFilter()) }
     val mine = who == "me"
-    LazyColumn(state = rememberTabListState("money"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { ScreenHeader("帳本") }
-        item { Segmented(listOf("partner" to "${s.partnerName} 的帳本", "me" to "我的帳本"), who) { who = it } }
-        if (!mine && s.partnerSharing?.shareExpenses != true) {
-            item { CuteCard { EmptyState("${s.partnerName} 目前沒有分享開銷", "🙈") } }
+    val allowed = mine || s.canSeePartnerExpenses
+    val filter = if (mine) own else other
+    fun change(value: LedgerFilter) { if (mine) own = value else other = value }
+    val today = LocalDate.now()
+    val rows = if (mine) s.myExpenses else Derived.visiblePartnerExpenses(s)
+    val visible = remember(rows, filter, today) { filter.filter(rows, today) }
+    val counted = visible.filter { it.amount != null }
+    val pending = visible.filter { it.waitingForGuess }
+    val listState = rememberTabListState("money")
+    val scope = rememberCoroutineScope()
+    fun closeFilters() {
+        searching = false
+        scope.launch { listState.scrollToItem(0) }
+    }
+    androidx.activity.compose.BackHandler(enabled = searching) { closeFilters() }
+    LazyColumn(state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            ScreenHeader("帳本") {
+                if (allowed) SoftButton(if (searching) "收合" else if (filter.active) "已篩選" else "篩選",
+                    icon = Icons.Rounded.Tune, small = true) { searching = !searching }
+            }
+        }
+        item {
+            Segmented(listOf("partner" to "${s.partnerName} 的帳本", "me" to "我的帳本"), who) {
+                who = it
+                searching = false
+            }
+        }
+        if (!allowed) {
+            item {
+                CuteCard {
+                    EmptyState(if (s.partnerSharing?.paused == true) "${s.partnerName} 暫停分享中" else "${s.partnerName} 目前沒有分享開銷", "🙈")
+                }
+            }
             return@LazyColumn
         }
-        val all = Derived.recent(if (mine) s.myExpenses else s.partnerExpenses)
-        val visible = if (mine) all else all.filterNot { Derived.surpriseHidden(it) }
-        val counted = visible.filter { it.amount != null }
-        val pending = visible.filter { it.waitingForGuess }
-        item { Summary(counted, pending.size, mine, s.partnerName) }
-        if (!mine) item { GuessCard(s, pending, sheet) }
-        else item {
+        if (searching) item { LedgerControls(filter, ::change, ::closeFilters) }
+        else if (filter.active) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val labels = listOfNotNull(filter.periodLabel,
+                    filter.category.takeIf(String::isNotEmpty)?.let { Catalog.category(it).label },
+                    filter.text.trim().takeIf(String::isNotEmpty))
+                TidyText(labels.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = { change(LedgerFilter()) }) { Text("清除篩選") }
+            }
+        }
+        item { Summary(counted, pending.size, mine, s.partnerName, if (filter.active) "篩選結果" else filter.periodLabel) }
+        if (!mine && (!filter.active || pending.isNotEmpty())) item { GuessCard(s, pending, sheet) }
+        if (mine) item {
             ButtonRow(spacing = 10.dp) {
                 CuteButton("記一筆", icon = Icons.Rounded.Add) { sheet(SheetSpec.ExpenseEdit(null)) }
                 SoftButton("測試自動記帳", icon = Icons.Rounded.NotificationsActive) { sheet(SheetSpec.ParseTest) }
             }
         }
         val groups = visible.filter { mine || !it.waitingForGuess }.sortedByDescending { it.time }.groupBy { Fmt.localDate(it.time) }
-        if (groups.isEmpty()) item { CuteCard { EmptyState("近 30 天還沒有開銷", "🧾") } }
+        if (visible.isEmpty()) item {
+            CuteCard { EmptyState(if (filter.active) "沒有符合條件的開銷" else "近 30 天還沒有開銷", "🧾") }
+        }
         groups.forEach { (day, list) ->
             item(key = "h$day$who") {
                 Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
@@ -116,22 +215,19 @@ fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
             }
             items(list, key = { it.id }) { e -> ExpenseRow(e, mine) { sheet(if (mine) SheetSpec.ExpenseEdit(e.id) else SheetSpec.ExpenseView(e.id)) } }
         }
-        if (!mine) {
-            val hidden = all.count { Derived.surpriseHidden(it) }
-            if (hidden > 0) item { Note("${s.partnerName} 有 $hidden 筆開銷設成禮物模式，到了日子才會出現。是給你的驚喜嗎？", "🎁") }
-        } else item {
+        if (mine) item {
             Note("自動記帳：在「我的 › 權限與背景執行」開啟通知存取權後，LINE Pay、街口、銀行的付款通知會自動記下來。同一筆交易重複通知會自動合併。", "🤖")
         }
     }
 }
 
 @Composable
-private fun Summary(list: List<Expense>, pending: Int, mine: Boolean, partner: String) {
+private fun Summary(list: List<Expense>, pending: Int, mine: Boolean, partner: String, title: String) {
     val total = list.sumOf { it.amount ?: 0.0 }
     val byCat = list.groupBy { it.category }.map { (k, v) -> val c = Catalog.category(k); Triple(c.emoji, c.label, v.sumOf { it.amount ?: 0.0 }) }.sortedByDescending { it.third }
     CuteCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("近 30 天", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Text("${list.size} 筆" + if (pending > 0) " · 另有 $pending 筆待猜" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,7 +240,7 @@ private fun Summary(list: List<Expense>, pending: Int, mine: Boolean, partner: S
 
 @Composable
 private fun GuessCard(s: AppState, pending: List<Expense>, sheet: (SheetSpec) -> Unit) {
-    val done = s.partnerExpenses.filter { it.myGuess != null && it.amount != null }
+    val done = Derived.visiblePartnerExpenses(s).filter { it.myGuess != null && it.amount != null && it.amount > 0 }
     val points = done.sumOf { it.myPoints ?: 0 }
     val err = if (done.isEmpty()) 0.0 else done.sumOf { kotlin.math.abs(it.myGuess!! - it.amount!!) / it.amount } / done.size
     CuteCard {
@@ -209,11 +305,15 @@ private fun ExpenseRow(e: Expense, mine: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun GuessSheet(s: AppState, vm: AppViewModel, id: String, close: () -> Unit) {
-    val e = s.partnerExpenses.firstOrNull { it.id == id } ?: return
+    val e = Derived.visiblePartnerExpenses(s).firstOrNull { it.id == id }
+    if (e == null) {
+        LaunchedEffect(id) { close() }
+        return
+    }
     var input by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<GuessResult?>(null) }
     var confetti by remember { mutableIntStateOf(0) }
-    val same = s.partnerExpenses.filter { it.category == e.category && it.id != id && it.amount != null }
+    val same = Derived.visiblePartnerExpenses(s).filter { it.category == e.category && it.id != id && it.amount != null }
     val avg = if (same.isEmpty()) null else same.sumOf { it.amount!! } / same.size
     Box {
         AnimatedContent(result, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith fadeOut() }, label = "guess") { r ->
@@ -261,7 +361,11 @@ fun GuessSheet(s: AppState, vm: AppViewModel, id: String, close: () -> Unit) {
 
 @Composable
 fun ExpenseViewSheet(s: AppState, id: String, close: () -> Unit) {
-    val e = s.partnerExpenses.firstOrNull { it.id == id } ?: s.myExpenses.firstOrNull { it.id == id } ?: return
+    val e = Derived.visiblePartnerExpenses(s).firstOrNull { it.id == id } ?: s.myExpenses.firstOrNull { it.id == id }
+    if (e == null) {
+        LaunchedEffect(id) { close() }
+        return
+    }
     val c = Catalog.category(e.category)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -286,14 +390,25 @@ fun ExpenseViewSheet(s: AppState, id: String, close: () -> Unit) {
 @Composable
 fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Unit) {
     val e = id?.let { x -> s.myExpenses.firstOrNull { it.id == x } }
-    var merchant by remember { mutableStateOf(e?.merchant ?: "") }
-    var amount by remember { mutableStateOf(e?.amount?.toLong()?.toString() ?: "") }
+    if (id != null && e == null) {
+        LaunchedEffect(id) { close() }
+        return
+    }
+    val initialReveal = rememberSaveable { e?.revealOn ?: LocalDate.now().plusDays(30).toString() }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var merchant by rememberSaveable { mutableStateOf(e?.merchant ?: "") }
+    var amount by rememberSaveable { mutableStateOf(e?.amount?.toLong()?.toString() ?: "") }
     // 記成「其他」的（自動記帳看不出來）先不算選好，跟著店名猜；改店名時猜的類別也跟著變
-    var category by remember { mutableStateOf(e?.category?.takeIf { it != "other" }) }
-    var picked by remember { mutableStateOf(false) }
-    var visibility by remember { mutableStateOf(e?.visibility ?: "shared") }
-    var reveal by remember { mutableStateOf(e?.revealOn ?: LocalDate.now().plusDays(30).toString()) }
-    var guessable by remember { mutableStateOf(e?.guessable ?: false) }
+    var category by rememberSaveable { mutableStateOf(e?.category?.takeIf { it != "other" }) }
+    var picked by rememberSaveable { mutableStateOf(false) }
+    var visibility by rememberSaveable { mutableStateOf(e?.visibility ?: "shared") }
+    var reveal by rememberSaveable { mutableStateOf(initialReveal) }
+    var guessable by rememberSaveable { mutableStateOf(e?.guessable ?: false) }
+    tw.xiaoliangkou.app.ui.SheetDraftGuard(
+        merchant != e?.merchant.orEmpty() || amount != e?.amount?.toLong()?.toString().orEmpty() ||
+            (picked && category != e?.category) || visibility != (e?.visibility ?: "shared") ||
+            (visibility == "surprise" && reveal != initialReveal) || guessable != (e?.guessable ?: false)
+    )
     val memory = vm.container.merchants
     // 還沒選類別：學過這家店就用學過的，不然看名字猜
     val suggested = remember(merchant) { memory.recall(merchant.trim())?.category ?: PaymentParser.categorizeMerchant(merchant) }
@@ -326,7 +441,13 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
             }
             vm.act(if (visibility == "surprise") "已儲存，${Fmt.md(LocalDate.parse(reveal))} 前對方看不到" else "已記下", onDone = close) { it.saveExpense(id, body) }
         }
-        if (e != null) SoftButton("刪除", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { vm.act("已刪除", onDone = close) { it.deleteExpense(e.id) } }
+        if (e != null) {
+            SoftButton("刪除", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { deleting = true }
+            if (deleting) ConfirmRemoval("開銷", e.merchant, { deleting = false }) {
+                deleting = false
+                vm.act("已刪除", onDone = close) { it.deleteExpense(e.id) }
+            }
+        }
     }
 }
 

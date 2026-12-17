@@ -80,7 +80,14 @@ import java.time.ZoneId
     val batteryTemp: Double? = null,
     /** 系統的過熱等級（Android 10 以上，0～6，見 [tw.xiaoliangkou.app.core.PhoneHeat]） */
     val thermal: Int? = null,
-)
+) {
+    // 舊版有時會把所在標點寫進 Wi-Fi 說明。網路資訊僅接受系統估算的下載速度。
+    val networkSpeed: String? get() = networkLabel?.takeIf(SPEED::matches)
+
+    companion object {
+        private val SPEED = Regex("約 [1-9][0-9]{0,9} [MK]bps")
+    }
+}
 
 @Serializable data class LocationDto(
     val userId: String,
@@ -91,7 +98,10 @@ import java.time.ZoneId
     val activity: String? = null,
     val recordedAt: String? = null,
     val updatedAt: String? = null,
-)
+) {
+    val point get() = LatLng(lat, lng, accuracyM?.takeIf { it.isFinite() && it > 0 },
+        recordedAt?.toInstantOrNull() ?: updatedAt?.toInstantOrNull())
+}
 
 @Serializable data class PartnerStatus(val device: DeviceStatus? = null, val location: LocationDto? = null)
 

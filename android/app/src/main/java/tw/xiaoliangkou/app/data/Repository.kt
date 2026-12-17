@@ -7,9 +7,20 @@ import tw.xiaoliangkou.app.core.Cycle
 import tw.xiaoliangkou.app.core.Geo
 import tw.xiaoliangkou.app.core.PaymentParser
 import tw.xiaoliangkou.app.core.Pet
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 
-data class LatLng(val lat: Double, val lng: Double)
+data class LatLng(
+    val lat: Double,
+    val lng: Double,
+    val accuracyM: Double? = null,
+    val recordedAt: Instant? = null,
+) {
+    val valid get() = lat in -90.0..90.0 && lng in -180.0..180.0
+    fun recent(now: Instant = Instant.now(), seconds: Long = 600L) =
+        recordedAt != null && recordedAt in now.minusSeconds(seconds)..now.plusSeconds(30)
+}
 
 /** 整個 App 畫面需要的資料。Supabase 模式與示範模式都產生同樣的結構。 */
 data class AppState(
@@ -120,13 +131,29 @@ data class AppState(
     val pinnedMemos: List<Memo> get() = memos.filter { it.pinned }
     fun memo(id: String?): Memo? = id?.let { i -> memos.firstOrNull { it.id == i } }
 
+    /** 對方的資料可能比分享設定晚到，也可能屬於上一次配對。所有畫面都走同一個檢查。 */
+    val canSeePartnerExpenses get() = paired && partnerSharing?.userId == partner?.id &&
+        partnerSharing?.shareExpenses == true && !partnerSharing.paused
+    val canSeePartnerLocation get() = paired && partnerSharing?.userId == partner?.id && partnerSharing?.locationLive == true
+    val sharedLocation: LocationDto?
+        get() = partnerStatus.location?.takeIf { canSeePartnerLocation && it.userId == partner?.id && it.point.valid }
+
+    /** 只在兩個讀數都夠新時顯示距離，示範模式的「我」是固定地點。 */
+    val currentPosition get() = myLocation?.takeIf { it.valid && (demo || it.recent()) }
+    val partnerPosition get() = sharedLocation?.point?.takeIf { it.recent() }
+
     /** 對方目前在哪些標點裡（只看偵測對方或兩人的標點） */
     val partnerInside: List<Place>
         get() {
-            val loc = partnerStatus.location ?: return emptyList()
+            val loc = partnerPosition ?: return emptyList()
+            val accuracy = loc.accuracyM ?: return emptyList()
             val fences = places.filter { it.watchUser == null || it.watchUser == partner?.id }
-            return fences.filter { Geo.distance(it.lat, it.lng, loc.lat, loc.lng) <= it.radiusM }
+            return fences.filter { Geo.distance(it.lat, it.lng, loc.lat, loc.lng) + accuracy <= it.radiusM }
         }
+
+    /** 選過標點的約會沿用它現在的名稱和位置。舊約會、已刪標點仍能顯示原有文字。 */
+    fun eventLocation(event: DateEvent) = event.placeId?.let { id -> places.firstOrNull { it.id == id }?.name }
+        ?: event.locationText?.trim()?.takeIf(String::isNotEmpty)
 
     /** 要顯示誰的週期：自己有記錄就顯示自己的，否則顯示對方分享的 */
     val cycleOwnerIsMe get() = cycle.mine.settings != null || (cycle.mine.periods.isNotEmpty() && cycle.partner.periods.isEmpty())
@@ -231,7 +258,8 @@ interface CoupleRepository {
     suspend fun locatePartner(): Boolean
 
     // 地點
-    suspend fun savePlace(id: String?, body: JsonObject)
+    /** 回傳實際存入的標點 ID，讓地圖回到同一個標點，即使有同名地點。 */
+    suspend fun savePlace(id: String?, body: JsonObject): String
     suspend fun deletePlace(id: String)
 
     // 帳本
@@ -252,6 +280,8 @@ interface CoupleRepository {
     // 紀念日與約會
     suspend fun saveAnniversary(id: String?, body: JsonObject)
     suspend fun deleteAnniversary(id: String)
+    /** 翻到預設範圍外時，補上畫面可見日期的約會。 */
+    suspend fun loadEventMonth(month: YearMonth) {}
     suspend fun saveEvent(id: String?, body: JsonObject)
     suspend fun answerEvent(id: String, status: String)
     suspend fun deleteEvent(id: String)
@@ -316,7 +346,9 @@ interface CoupleRepository {
     suspend fun reportDevice(body: JsonObject) {}
     suspend fun reportLocation(lat: Double, lng: Double, accuracy: Float?, speed: Float?, recordedAt: java.time.Instant? = null) {}
     /** 地圖上「我」的位置：只存在這支手機，不會上傳（要分享位置才會用 [reportLocation] 回報） */
-    fun setMyLocation(lat: Double, lng: Double) {}
+    fun setMyLocation(location: LatLng) {}
+    /** 手機停用定位時，首頁與通知也要停止使用暫存的距離。 */
+    fun clearMyLocation() {}
     /** 首頁「我的手機」：只存在這支手機，不會上傳（要分享手機狀態才會用 [reportDevice] 回報） */
     fun setMyDevice(d: DeviceStatus) {}
     /** 藍牙偵測到對方就在身邊（[since] 是從什麼時候開始，不在身邊是 null）：只存在這支手機 */
@@ -324,4 +356,32 @@ interface CoupleRepository {
     suspend fun reportPlaceEvent(placeId: String, arrive: Boolean) {}
     /** 回傳新記帳的 id；同一筆已經記過就是 null */
     suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String): String? = null
+}
+
+/** 分享停止或配對改變時清除舊值，之後即使離線、暫停到期也不會重新出現。 */
+internal fun AppState.withPartnerStatus(incoming: PartnerStatus): AppState {
+    val sharing = partnerSharing?.takeIf { paired && it.userId == partner?.id }
+    val next = incoming.location?.takeIf { canSeePartnerLocation && it.userId == partner?.id && it.point.valid }
+    val last = sharedLocation
+    // 裝置的背景回報有時會晚於前景定位到達。只在仍有權限且收到有效讀數時比較採樣時間。
+    val delayed = next?.point?.recordedAt?.let { time ->
+        last != null && last.point.recent() && last.point.recordedAt!! > time
+    } == true
+    val device = incoming.device?.takeIf { sharing?.deviceLive == true && it.userId == partner?.id }
+    return copy(partnerStatus = PartnerStatus(
+        device = device?.let { if (it.networkLabel == it.networkSpeed) it else it.copy(networkLabel = null) },
+        location = if (delayed) last else next,
+    ))
+}
+
+/** 地圖、天氣與分享服務可能同時定位，較晚回來的舊資料不能讓圖釘跳回去。 */
+internal fun AppState.withMyLocation(fix: LatLng): AppState {
+    if (!fix.valid || !fix.recent()) return this
+    val previous = myLocation
+    if (previous != null && previous.recent()) {
+        if (previous.recordedAt!! > fix.recordedAt!!) return this
+        if (previous.recordedAt == fix.recordedAt &&
+            (previous.accuracyM ?: Double.MAX_VALUE) <= (fix.accuracyM ?: Double.MAX_VALUE)) return this
+    }
+    return copy(myLocation = fix)
 }

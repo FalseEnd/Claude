@@ -52,7 +52,6 @@ class Notifier(private val context: Context) {
     }
 
     fun createChannels() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannels(listOf(
             NotificationChannel(CH_LOVE, "抱抱、心情與悄悄話", NotificationManager.IMPORTANCE_HIGH).apply { description = "對方安撫你、更新心情、猜了你的花費" },
@@ -101,6 +100,18 @@ class Notifier(private val context: Context) {
     fun canPost() = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    /** 所有更新都在送出前檢查權限，包含常駐通知。初次 startForeground 仍依系統規定執行。 */
+    private inline fun post(id: Int, build: () -> Notification) {
+        if (!canPost()) return
+        try {
+            NotificationManagerCompat.from(context).notify(id, build())
+        } catch (_: SecurityException) {
+            // 系統可能在建立通知的同時收回權限。
+        } catch (_: IllegalArgumentException) {
+            // 有些裝置會在通知頻道被移除時拒絕更新。
+        }
+    }
+
     /**
      * 這一種通知使用者看得到：可以發通知、App 的通知沒有整個關掉、這個頻道也沒有被封鎖（還沒建立的頻道當作看得到）。
      * 背景抓貼圖之前先問：看不到的通知不用向 GIPHY 抓圖
@@ -115,8 +126,7 @@ class Notifier(private val context: Context) {
      * 資料庫來的通知（[id] 是 outbox 的 id）。
      * [picture] 是附的 GIPHY 貼圖（不會動的那張）：放在右邊，內容很短時展開是大圖；同一則補上圖片時不會再響一次
      */
-    fun show(id: Long, title: String, body: String, kind: String, data: JsonObject? = null, picture: Bitmap? = null) {
-        if (!canPost()) return
+    fun show(id: Long, title: String, body: String, kind: String, data: JsonObject? = null, picture: Bitmap? = null) = post(androidId(id)) {
         val b = NotificationCompat.Builder(context, channelFor(kind))
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setColor(PINK)
@@ -135,7 +145,7 @@ class Notifier(private val context: Context) {
         }
         if (picture != null) b.setLargeIcon(picture).setOnlyAlertOnce(true) else heart?.let(b::setLargeIcon)
         if (repliable(kind, data)) addReplies(b, id, kind, title, (data?.get("comfort_id") as? JsonPrimitive)?.contentOrNull?.toLongOrNull())
-        runCatching { NotificationManagerCompat.from(context).notify(androidId(id), b.build()) }
+        b.build()
     }
 
     /** 收到安撫、對方心情不好（「要不要安撫一下？」）的通知：可以直接在通知上回一句話或回抱 */
@@ -166,8 +176,7 @@ class Notifier(private val context: Context) {
      * 在通知上回覆之後換掉同一則：送出去了就寫回了什麼（幾秒後自己消失），沒送出去就寫原因、留著按鈕可以再試。
      * 一定要換掉，不然系統會一直轉圈圈等回覆送出
      */
-    fun replied(id: Long, title: String, text: String, ok: Boolean, kind: String = "comfort", comfortId: Long? = null) {
-        if (!canPost()) return
+    fun replied(id: Long, title: String, text: String, ok: Boolean, kind: String = "comfort", comfortId: Long? = null) = post(androidId(id)) {
         val b = NotificationCompat.Builder(context, CH_LOVE)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setColor(PINK)
@@ -179,12 +188,11 @@ class Notifier(private val context: Context) {
             .setContentIntent(openApp("home", id.toInt()))
         heart?.let(b::setLargeIcon)
         if (ok) b.setTimeoutAfter(REPLIED_MS) else addReplies(b, id, kind, title, comfortId)
-        runCatching { NotificationManagerCompat.from(context).notify(androidId(id), b.build()) }
+        b.build()
     }
 
     /** 早上的天氣：第一行是自己這邊，展開看得到兩邊；[remind] 是「提醒對方」的按鈕，點通知打開天氣頁 */
-    fun showMorning(m: Weather.Morning, remind: PendingIntent?, partnerName: String) {
-        if (!canPost()) return
+    fun showMorning(m: Weather.Morning, remind: PendingIntent?, partnerName: String) = post(MORNING_ID) {
         val b = NotificationCompat.Builder(context, CH_WEATHER)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setColor(PINK)
@@ -195,7 +203,7 @@ class Notifier(private val context: Context) {
             .setContentIntent(openApp("weather", MORNING_ID))
         heart?.let(b::setLargeIcon)
         if (remind != null) b.addAction(android.R.drawable.ic_menu_send, "提醒 $partnerName", remind)
-        runCatching { NotificationManagerCompat.from(context).notify(MORNING_ID, b.build()) }
+        b.build()
     }
 
     /** 這則還在通知列上（使用者還沒滑掉、還沒點開） */
@@ -246,9 +254,7 @@ class Notifier(private val context: Context) {
         return b.build()
     }
 
-    fun updateService(n: ServiceNotice) {
-        runCatching { NotificationManagerCompat.from(context).notify(SERVICE_ID, serviceNotification(n)) }
-    }
+    fun updateService(n: ServiceNotice) = post(SERVICE_ID) { serviceNotification(n) }
 
     private var iconKey: Pair<String?, String>? = null
     private var icon: Bitmap? = null
