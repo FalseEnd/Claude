@@ -873,41 +873,40 @@ class StickerScreensTest {
         capture("79_account_upgrade_stickers")
     }
 
-    /** 再跑一次 upgrade-v2.sql 之後按「重新檢查」：還沒好就說還是舊的，好了就說多了什麼 */
-    @Test fun stickerUpgradeRecheckToasts() {
+    /** 模擬伺服器已升級、本機還沒刷新。「重新檢查」取得結果後才應該移除更新卡片。 */
+    private fun checkUpgradeResponses(versions: List<Int>, success: String) {
         val messages = mutableListOf<String>()
         scope.launch(Dispatchers.Unconfined) { vm.messages.collect { messages += it } }
         val db = MutableStateFlow(s.copy(demo = false, dbSchema = 3))
+        var serverSchema = 3
         setRepo(object : CoupleRepository by demo {
             override val state = db
+            override suspend fun refreshAll() { db.value = db.value.copy(dbSchema = serverSchema) }
         })
         show { AccountScreen(db.collectAsState().value, vm, giphy) {} }
-        compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
-        idleUntil { messages.isNotEmpty() && !vm.busy }
-        assertEquals("還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次", messages.last())
-
-        // 只補到貼圖、還沒有更多心情：還是舊的 upgrade-v2.sql
-        db.value = db.value.copy(dbSchema = RemoteRepository.STICKER_SCHEMA)
-        compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
-        idleUntil { messages.size == 2 }
-        assertEquals("還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次", messages.last())
-
-        // 補到更多心情，還沒有小貓和手機溫度：還是舊的 upgrade-v2.sql
-        db.value = db.value.copy(dbSchema = RemoteRepository.MOODS_SCHEMA)
-        compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
-        idleUntil { messages.size == 3 }
-        assertEquals("還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次", messages.last())
-
-        db.value = db.value.copy(dbSchema = RemoteRepository.CATS_SCHEMA)
-        compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
-        idleUntil { messages.size == 4 }
-        assertEquals("還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次", messages.last())
-
-        db.value = db.value.copy(dbSchema = RemoteRepository.DOGS_SCHEMA)
-        compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
-        idleUntil { messages.size == 5 }
-        assertEquals("資料庫更新好了，養狗狗、記卡路里、更多貓咪、手機溫度、養小貓、更多心情和安撫、GIPHY 貼圖都有了", messages.last())
+        versions.forEachIndexed { index, schema ->
+            serverSchema = schema
+            compose.onNodeWithText("我更新好了，重新檢查").performScrollTo().performClick()
+            idleUntil { messages.size == index + 1 && !vm.busy }
+            compose.waitForIdle()
+            assertEquals(schema, db.value.dbSchema)
+            val expected = if (schema == RemoteRepository.DOGS_SCHEMA) success
+                else "還是舊的資料庫：確認 SQL Editor 下方出現「更新完成」，再檢查一次"
+            assertEquals(expected, messages.last())
+        }
+        compose.onNodeWithText("我更新好了，重新檢查").assertDoesNotExist()
     }
+
+    @Test fun stickerUpgradeRecheckToasts() = checkUpgradeResponses(
+        listOf(3, RemoteRepository.STICKER_SCHEMA, RemoteRepository.MOODS_SCHEMA,
+            RemoteRepository.CATS_SCHEMA, RemoteRepository.DOGS_SCHEMA),
+        "資料庫更新好了，養狗狗、記卡路里都有了",
+    )
+
+    @Test fun completeUpgradeListsEverythingAddedSinceTheLastCheck() = checkUpgradeResponses(
+        listOf(RemoteRepository.DOGS_SCHEMA),
+        "資料庫更新好了，養狗狗、記卡路里、更多貓咪、手機溫度、養小貓、更多心情和安撫、GIPHY 貼圖都有了",
+    )
 
     /** 「我的」選單的說明跟著列出再更新一次會多什麼 */
     @Test fun moreMenuListsWhatTheUpgradeAdds() {

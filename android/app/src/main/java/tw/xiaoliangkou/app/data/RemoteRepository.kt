@@ -402,10 +402,15 @@ class RemoteRepository(
             realtime.pollIfDisconnected()
             loadMe()
             coroutineScope {
+                // 地圖、帳本與日曆不必等版本檢查。需要依版本選擇 API 的功能則先等 app_health，
+                // 避免較晚的版本回覆蓋掉「缺少 app_pets」的降級結果，或升級後還要再刷新一次。
+                val version = async { runCatching { checkSchema() } }
                 listOf(::loadPartnerStatus, ::loadPlaces, ::loadExpenses, ::loadMoods, ::loadComforts, ::loadAnniversaries,
-                    ::loadEvents, ::loadCycle, ::loadHistory, ::loadPrefs, ::checkSchema, ::loadNotes, ::loadCurrentDays, ::loadMemos,
-                    ::loadPet, ::loadCurrentCalories)
-                    .map { async { runCatching { it() } } }.awaitAll()
+                    ::loadEvents, ::loadCycle, ::loadHistory, ::loadPrefs, ::loadNotes, ::loadCurrentDays, ::loadMemos)
+                    .forEach { load -> launch { runCatching { load() } } }
+                version.await()
+                launch { runCatching { loadPet() } }
+                launch { runCatching { loadCurrentCalories() } }
             }
         } finally {
             refreshing.decrementAndGet()

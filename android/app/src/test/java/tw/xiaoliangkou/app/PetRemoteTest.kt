@@ -273,11 +273,11 @@ class PetRemoteTest {
         val r = repo(RemoteRepository.CATS_SCHEMA)
         assertTrue(r.state.value.newFeaturesOutdated)
         assertFalse(r.state.value.dogsReady)
-        // 一開始還不知道版本時試過一次 app_pets（找不到就退回只有小貓），知道版本之後就不問了
-        val asked = calls("app_pets").size
+        // 讀到舊版就直接走小貓的 API，不必先等一次找不到 app_pets 的錯誤。
+        assertTrue(calls("app_pets").isEmpty())
         r.refreshAll()
         settle()
-        assertEquals(asked, calls("app_pets").size)
+        assertTrue(calls("app_pets").isEmpty())
         assertNull(r.state.value.dog)
         fails(Errors.NEW_OUTDATED_CODE) { r.petAction("pet", null, Pet.Species.DOG) }
         fails(Errors.NEW_OUTDATED_CODE) { r.adoptPet("柴臘", "shiba", Pet.Species.DOG) }
@@ -296,6 +296,29 @@ class PetRemoteTest {
         assertEquals(RemoteRepository.DOGS_SCHEMA - 1, r.state.value.dbSchema)
         assertEquals(Errors.NEW_OUTDATED_CODE, Errors.from(404, """{"code":"PGRST202","message":"Could not find the function public.app_add_calorie(jsonb) in the schema cache"}""").code)
         assertEquals("你們已經有一隻狗狗了", Errors.from(400, """{"code":"P0001","message":"pet_exists","details":"你們已經有一隻狗狗了","hint":null}""").message)
+    }
+
+    @Test fun sameRefreshChecksTheActualDogFunctionAfterAnUpgrade() = runBlocking<Unit> {
+        rpc("app_pet") { payload() }
+        val r = repo(RemoteRepository.CATS_SCHEMA)
+        assertTrue(calls("app_pets").isEmpty())
+
+        // 版本先更新、函式還沒裝好。每次都應先確認版本，再判斷是否只能使用小貓。
+        rpc("app_health") { """{"ok":true,"schema":${RemoteRepository.DOGS_SCHEMA}}""" }
+        repeat(3) { i ->
+            r.refreshAll()
+            assertEquals(i + 1, calls("app_pets").size)
+            assertFalse(r.state.value.dogsReady)
+            assertEquals("麻糬", r.state.value.pet!!.pet!!.name)
+            assertNull(r.state.value.dog)
+        }
+
+        // 安裝完整後，在同一次重新檢查就拿到狗狗資料。
+        rpc("app_pets") { """{"cat":${payload()},"dog":${dogPayload()}}""" }
+        r.refreshAll()
+        assertTrue(r.state.value.dogsReady)
+        assertEquals("柴臘", r.state.value.dog!!.pet!!.name)
+        assertEquals("麻糬", r.state.value.pet!!.pet!!.name)
     }
 
     /** 卡路里：載入一段期間、記一筆、刪掉、設定和拿掉目標 */
