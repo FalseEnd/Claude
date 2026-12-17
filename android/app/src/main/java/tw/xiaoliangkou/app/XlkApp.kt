@@ -58,6 +58,7 @@ import tw.xiaoliangkou.app.data.WeatherSource
 import tw.xiaoliangkou.app.data.apiCall
 import tw.xiaoliangkou.app.data.giphyMediaCache
 import tw.xiaoliangkou.app.service.AutoBookkeeping
+import tw.xiaoliangkou.app.service.PaymentListener
 import tw.xiaoliangkou.app.service.MorningWeather
 import tw.xiaoliangkou.app.service.Notifier
 import tw.xiaoliangkou.app.service.ShareService
@@ -103,13 +104,22 @@ class AppContainer(private val app: Application) {
     val settings = SettingsStore(app)
     val notifier = Notifier(app).also { it.createChannels() }
     val realtime = RealtimeClient(scope)
-    /** 自動記帳（付款通知）與最近處理過的付款通知 */
     /** 記住改過的商家名字和類別（自動記帳、自己記帳都會用） */
     val merchants = MerchantMemory(app)
-    val autoBookkeeping = AutoBookkeeping(app, ledger = { (_repo.value as? RemoteRepository)?.let(::RemoteLedger) }, enabled = { _prefs.value?.autoBookkeeping != false }, memory = merchants)
+    val autoBookkeeping = AutoBookkeeping(
+        app, ledger = { (_repo.value as? RemoteRepository)?.let(::RemoteLedger) },
+        enabled = { _prefs.value?.autoBookkeeping == true }, memory = merchants,
+        account = { _prefs.value?.session?.userId },
+    )
 
     private class RemoteLedger(private val r: RemoteRepository) : AutoBookkeeping.Ledger {
         override suspend fun add(p: PaymentParser.Parsed, dedupeKey: String) = r.addAutoExpense(p, dedupeKey)
+        override suspend fun addAt(p: PaymentParser.Parsed, dedupeKey: String, at: java.time.Instant) =
+            r.addAutoExpense(p, dedupeKey, at)
+        // 使用者在兩則通知之間已改過或刪掉的商家，不用遲來的通知覆蓋。
+        override fun canEnrich(id: String, originalCategory: String?) = r.state.value.myExpenses.any {
+            it.id == id && it.source == "notification" && it.category == originalCategory && PaymentParser.isPlaceholder(it.merchant)
+        }
         override suspend fun rename(id: String, merchant: String, category: String) =
             r.saveExpense(id, buildJsonObject { put("merchant", merchant); put("category", category) })
     }
@@ -175,6 +185,7 @@ class AppContainer(private val app: Application) {
                 SettingsStore.Mode.NONE -> Unit
             }
             _prefs.value = p
+            retryExpenses()
         }
         // 桌面小工具：資料一變就重畫（登出後就不再顯示對方的資料）
         scope.launch {
@@ -232,9 +243,16 @@ class AppContainer(private val app: Application) {
                 ShareService.start(app)
                 realtime.reconnectNow()
                 realtime.pollIfDisconnected()
+                retryExpenses()
                 (_repo.value as? RemoteRepository)?.recheckSchema()
             }
         })
+    }
+
+    private fun retryExpenses() {
+        if (_repo.value !is RemoteRepository || _prefs.value?.autoBookkeeping != true ||
+            autoBookkeeping.entries.value.none { it.pending } || !PaymentListener.granted(app)) return
+        scope.launch(Dispatchers.IO) { autoBookkeeping.retryPending(automatic = true) }
     }
 
     suspend fun reloadPrefs() { _prefs.value = settings.load() }
@@ -388,6 +406,7 @@ class AppContainer(private val app: Application) {
         // 忘記 App 鎖的密碼就是靠登出再登入：登出時一起關掉
         lock.disable()
         merchants.clear()
+        autoBookkeeping.clear()
         reloadPrefs()
         media.clear()
         // 告訴 Supabase 這支手機登出了：token 過期的話先換新（最多等 5 秒），沒網路也沒關係

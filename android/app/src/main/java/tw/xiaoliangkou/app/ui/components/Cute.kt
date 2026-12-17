@@ -313,7 +313,10 @@ fun ChoiceChip(text: String, selected: Boolean, emoji: String? = null, onClick: 
 
 /** 膠囊型的切換按鈕組 */
 @Composable
-fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+fun Segmented(
+    options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier,
+    tabHeight: Dp = 40.dp, onSelect: (String) -> Unit,
+) {
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -322,7 +325,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: M
             val on = key == selected
             val bg by animateColorAsState(if (on) Cute.colors.card else Color.Transparent, label = "seg")
             Box(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(50)).background(bg)
+                Modifier.weight(1f).height(tabHeight).clip(RoundedCornerShape(50)).background(bg)
                     .semantics { this.selected = on }
                     .bouncyClick(role = Role.Tab) { onSelect(key) },
                 contentAlignment = Alignment.Center,

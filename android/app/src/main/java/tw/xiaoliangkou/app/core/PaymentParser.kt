@@ -30,27 +30,6 @@ object PaymentParser {
 
     const val LINE_APP = "jp.naver.line.android"
 
-    /** 專門的錢包 App：通知本身就是交易，不必再出現「付款」這種字（例如 Google 錢包：標題是店名、內文是金額） */
-    private val walletApps = mapOf(
-        "com.google.android.apps.walletnfcrel" to "applepay",
-        "com.samsung.android.spay" to "applepay",
-        "com.samsung.android.samsungpay.gear" to "applepay",
-        "com.jkos.app" to "jkopay",
-    )
-
-    /**
-     * 名字看起來是錢包、行動支付的 App（套件名稱各家常改，也不一定查得到）：悠遊付、全支付、Google 錢包、Samsung Wallet…
-     * 這些 App 的通知本身就是交易。LINE、銀行 App 不算（它們也會發廣告、聊天）
-     */
-    private val walletLabel = Regex("""錢包|wallet|悠遊付|全支付|街口|icash\s*pay|拍錢包|歐付寶|全盈|台灣\s*pay|臺灣\s*pay|samsung\s*pay|google\s*pay""", RegexOption.IGNORE_CASE)
-
-    /** 這則通知的 App 是錢包嗎：是的話回傳付款方式（找不到名字對應的就算行動支付） */
-    private fun walletOf(n: Notice): String? {
-        walletApps[n.packageName]?.let { return it }
-        val label = n.appLabel?.takeIf { n.packageName != LINE_APP && walletLabel.containsMatchIn(it) } ?: return null
-        return sources.firstOrNull { it.second.containsMatchIn(label) }?.first ?: "applepay"
-    }
-
     /**
      * 商家關鍵字（小寫比對）。同一個名字對到好幾個時用最長的那個：「uber eats」是餐飲、「uber」是交通，
      * 「apple music」是娛樂、「apple」是購物。悠遊卡、一卡通也是付款方式，不拿來判斷類別
@@ -129,85 +108,60 @@ object PaymentParser {
         "gift" to Regex("花|禮"),
     )
 
-    private val sources = listOf(
-        // LINE Pay 的通知現在是「LINE錢包」官方帳號發的；中信 LINE Pay 卡也算
-        "linepay" to Regex("""line\s*pay|line\s*錢包""", RegexOption.IGNORE_CASE),
-        "jkopay" to Regex("街口"),
-        "applepay" to Regex("""apple\s*pay|google\s*pay|google\s*錢包|google\s*wallet|samsung\s*pay""", RegexOption.IGNORE_CASE),
-        "easywallet" to Regex("悠遊付"),
-        "pxpay" to Regex("""全支付|px\s*pay""", RegexOption.IGNORE_CASE),
-        "pluspay" to Regex("""全盈\s*\+?\s*pay""", RegexOption.IGNORE_CASE),
-        "icashpay" to Regex("""icash\s*pay""", RegexOption.IGNORE_CASE),
-        "taiwanpay" to Regex("""台灣\s*pay|臺灣\s*pay|taiwan\s*pay""", RegexOption.IGNORE_CASE),
-        "pipay" to Regex("""pi\s*拍錢包|拍錢包"""),
-        "opay" to Regex("歐付寶"),
-        "card" to Regex("信用卡|簽帳|卡片|刷卡|末四碼|末4碼|卡號"),
-    )
+    /** 缺少店名時只顯示付款方式，這類文字不拿來學習商家或配對同一筆交易。 */
+    private val unnamed = PaymentMethods.names.mapValues { (id, name) ->
+        when (id) {
+            "card" -> "信用卡消費"
+            "bank" -> "銀行扣款"
+            else -> name + (if (name.last().code < 128) " 消費" else "消費")
+        }
+    }
 
-    /** 找不到店名時用的名字 */
-    private val unnamed = mapOf(
-        "linepay" to "LINE Pay 消費", "jkopay" to "街口支付消費", "applepay" to "行動支付消費",
-        "easywallet" to "悠遊付消費", "pxpay" to "全支付消費", "pluspay" to "全盈+PAY 消費", "icashpay" to "icash Pay 消費",
-        "taiwanpay" to "台灣Pay 消費", "pipay" to "Pi 拍錢包消費", "opay" to "歐付寶消費", "card" to "信用卡消費",
-    )
+    fun isPlaceholder(name: String) = name in unnamed.values || name == "未知商家" || name == "行動支付消費"
 
-    /** 找不到店名時記的名字（不能拿來學「這家店是什麼類別」） */
-    fun isPlaceholder(name: String) = name in unnamed.values || name == "未知商家"
-
-    /** 通知必須包含這些字才當作付款，避免把聊天訊息裡的金額記成帳 */
-    private val paymentWords = Regex("付款|消費|交易|扣款|刷卡|支付|結帳|購買|支出|付訖")
-    /** 有這些字就不是一筆花費（退款、收款、儲值、驗證碼、帳單…） */
-    private val notSpending = Regex("退款|退貨|取消|失敗|未成功|未完成|收款|入帳|儲值|加值|提領|驗證碼|OTP|動態密碼|繳款截止|本期帳單", RegexOption.IGNORE_CASE)
-    /** 真的付款了才會出現的字；銀行、商店的官方帳號也常發「刷卡滿 3,000 享回饋」這種廣告 */
-    private val doneWords = Regex("付款完成|付款成功|已付款|已支付|支付成功|支付完成|交易成功|交易完成|消費成功|扣款成功|已扣款|刷卡成功|授權成功|消費通知|交易通知|刷卡通知|付款通知|扣款通知|支出通知|消費提醒|交易提醒|刷卡提醒|付款提醒|您已於|您於|已於")
-    private val promo = Regex("""滿\s*$CUR?\s*[\d,]+\s*元?\s*(?:送|折|享|回饋|現折)|優惠|活動|抽獎|登錄|好禮|加碼|限時|領取|折價券|優惠券""", RegexOption.IGNORE_CASE)
-    /** LINE 裡只看付款、銀行的官方帳號，朋友和群組的聊天不算 */
-    private val lineOfficial = Regex(
-        """line\s*錢包|line\s*pay|line\s*bank|銀行|信用卡|中信|中國信託|國泰|玉山|台新|富邦|永豐|聯邦|第一銀|一銀|華南|兆豐|合庫|合作金庫|""" +
-            """彰銀|土銀|臺銀|台銀|上海商銀|遠東商銀|元大|星展|滙豐|匯豐|渣打|新光|凱基|王道|將來|樂天|街口|一卡通|悠遊""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private const val NUM = """([\d,]+(?:\.\d+)?)"""
-    private const val CUR = """(?:NT\$|NTD|NT(?=\s*\d)|TWD|新台幣|新臺幣|台幣|臺幣|\$)"""
-    private val currencyAmount = Regex("""$CUR\s*$NUM|$NUM\s*元""", RegexOption.IGNORE_CASE)
-    private val labeledAmount = Regex("""(?:付款金額|消費金額|交易金額|扣款金額|支付金額|刷卡金額|金額)\s*[:：]?\s*$CUR?\s*$NUM""", RegexOption.IGNORE_CASE)
-    /** 金額前面是這些字的不是這次付款的錢 */
-    private val otherAmount = Regex("""(?:餘額|可用|額度|回饋|點數|累積|贈送|上限|門檻)\s*[:：]?\s*$""")
+    private const val CUR = PaymentAmounts.CUR
+    private val currencyAmount = Regex("""$CUR\s*[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s*(?:元|圓|TWD|NTD)""", RegexOption.IGNORE_CASE)
 
     private const val NAME = """[^\n，,。；;｜|【】「」]"""
     // 「商店名稱 OK超商」：完整的標籤後面空一格就是店名（LINE錢包的付款訊息就是這樣）；
     // 「商店」這種短標籤可能出現在店名裡（全家便利商店），一定要接冒號或換行
     private val labeledMerchant = Regex(
-        """(?:^|[\s｜|】：:，,。])(?:(?:商店名稱|店家名稱|特店名稱|商家名稱|消費店家|消費商店|交易店家|交易商店|收款商店|收款方|收款對象|付款對象)\s*[:：]?|""" +
-            """(?:商店|店家|特店|商家|merchant|store)\s*(?:[:：]|(?=\n)))\s*($NAME{1,40})""",
+        """(?:^|[\s｜|】:：()，,。;；\]])(?:(?:商店名稱|店家名稱|店舖名稱|店鋪名稱|特約商店名稱|特約商店|特店名稱|商家名稱|商戶名稱|消費店家|消費商家|消費商店|""" +
+            """消費地點|消費通路|消費特店|交易店家|交易商店|交易商家|交易特店|交易地點|交易摘要|交易對象|收款商店|收款商家|收款店家|收款方|收款單位|收款對象|付款對象|付款店家|付款商店|付款商家|merchant name)\s*(?:為\s*)?[:：]?|""" +
+            """(?:商店|店家|特店|商家|商戶|通路|merchant|store|店名|地點)(?:\s*[:：]|\s+))\s*($NAME{1,60})""",
         RegexOption.IGNORE_CASE,
     )
-    /** 店名後面接著的其他欄位，切掉 */
     private val nextField = Regex(
-        """\s*(?:付款後餘額|餘額|付款方式|付款工具|交易時間|付款時間|交易日期|日期|時間|金額|訂單編號|交易序號|交易編號|瞭解更多|查看更多|查看明細|line\s*pay).*$""",
-        RegexOption.IGNORE_CASE,
+        """\s*(?:付款後餘額|餘額|付款方式|付款工具|支付方式|付款來源|扣款帳號|卡號|卡別|卡片末|末四碼|末4碼|末碼|可用額度|交易時間|付款時間|交易日期|日期|時間|""" +
+            """(?:(?:交易|消費|刷卡|本次|扣款|付款|支付|實付|實際付款)?金額)|訂單編號|交易序號|交易編號|授權編號|訂單號|實付|瞭解更多|查看更多|查看明細|line\s*pay|[。;]|""" +
+            """(?:交易|付款|支付|消費|刷卡|扣款)(?:成功|完成|通知)|\s+(?:amount|date|time|reference|card\s+ending)\b).*$""", RegexOption.IGNORE_CASE,
     )
     private val tradeMerchant = Regex("""交易[:：]\s*([^\n，,。$]+?)\s*(?:$CUR|$)""", RegexOption.IGNORE_CASE)
     private val toMerchant = Regex("""(?:付款給|支付給|給)\s*($NAME{1,40})""")
     // 店名的第一個字不能是於、在、向（「於 10/27 在 全家 消費」拿掉日期後是「於 在 全家 消費」）
-    private val atMerchant = Regex("""(?:於|在|向)\s*([^\s\n，,。；;｜|【】「」於在向]$NAME{0,29}?)\s*(?:完成)?(?:付款|消費|支付|刷卡|購買|交易|結帳)""")
+    private val atMerchant = Regex("""(?:於|在|向)\s*([^\s\n，,。；;｜|【】「」於在向]$NAME{0,29}?)\s*(?:(?:以|使用)(?:信用卡|簽帳金融卡|金融卡|卡片)|的)?(?:完成)?(?:付款|消費|支付|刷卡|購買|交易|結帳|扣款|扣費|簽帳|支出)""")
+    private val englishMerchant = Regex("""\bat\s+([^\n,;|]{2,45}?)(?=\s+(?:for|on|with|using|amount|TWD|NT\$|card)\b|[,\n;|.]|$)""", RegexOption.IGNORE_CASE)
     /** 「您已於「八方雲集」完成付款」：引號裡的店名 */
     private val quotedMerchant = Regex("""[「『]([^」』\n]{2,30})[」』]""")
     /** 「消費新台幣120元 國內 統一超商」：金額後面接著的店名（前面可能有國內、國外） */
     private val afterAmount = Regex("""(?:$CUR\s*[\d,]+(?:\.\d+)?\s*元?|[\d,]+(?:\.\d+)?\s*元)\s*[，,]?\s*(?:於|在)?\s*(?:國內|國外|海外)?\s*($NAME{2,30})""", RegexOption.IGNORE_CASE)
     /** 找店名前先拿掉日期、時間（「於10/27 12:34在 全家 消費」） */
-    private val dateTime = Regex("""\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{1,2}:\d{2}(?::\d{2})?|上午|下午|\(GMT[+\-]\d{4}\)""", RegexOption.IGNORE_CASE)
+    private val dateTime = Regex("""(?:\d{2,4}年)?\d{1,2}月\d{1,2}日|\d{2,4}[/\-.]\d{1,2}[/\-.]\d{1,2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{1,2}:\d{2}(?::\d{2})?|上午|下午|\(GMT[+\-]\d{4}\)""", RegexOption.IGNORE_CASE)
     private val bracketMerchant = Regex("""(?:$CUR\s*[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s*元)\s*[（(]\s*([^）)\n]{2,30}?)\s*[）)]""", RegexOption.IGNORE_CASE)
 
     /** 單獨一行時不是店名的字 */
     private val noise = Regex(
-        """【[^】]*】|\[[^\]]*\]|line\s*錢包|line\s*pay(?:\s*money)?|付款完成|付款成功|支付成功|支付完成|交易成功|交易完成|消費成功|""" +
+        """【[^】]*】|\[[^\]]*\]|line\s*錢包|line\s*pay(?:\s*money)?|付款完成|付款成功|消費完成|付款|授權成功|刷卡成功|支付成功|支付完成|交易成功|交易完成|消費成功|""" +
             """已付款|付款通知|消費通知|交易通知|扣款通知|刷卡通知|通知|付款|消費|$CUR\s*[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s*元|""" +
-            """(?:with\s+)?(?:visa|mastercard|master|jcb|amex|銀聯)\b|[•*·]+\s*\d{0,4}""",
+            """(?:with\s+)?(?:visa|mastercard|master|jcb|amex|銀聯)\b|[•●*·]+\s*\d{0,4}""",
         RegexOption.IGNORE_CASE,
     )
-    private val notAStore = Regex("""您|的|請|已|於|在|金額|時間|日期|卡號|末四碼|餘額|點數|查看|明細|感謝|謝謝|銀行|line|\d{1,2}[/:]\d{2}""", RegexOption.IGNORE_CASE)
+    private val notAStore = Regex(
+        """您|你的|請|已|於|^在|金額|消費|付款|交易|扣款|扣費|刷卡|支出|成功|完成|用卡|愉快|留意|本月|累計|累積|異常|^元[,。 ]|^元$|^本次|^今日|^昨天|^您的|^商店$|^結帳|^款項|時間|日期|卡號|卡片|卡友|金融卡|信用卡|末[四4]碼|帳[戶號]|尾號|方式|工具|收款|可用|實付|^NT[ $\d.-]|^[-+]\d|^[\d,. ]+元|[=:]|新[台臺]幣|台幣|臺幣|餘額|點數|""" +
+            """折抵|抵用|折扣|紅利|福利點|line\s*points?|^歡迎|下次再來|持卡人|聯絡客服|載具|交易後|消費後|帳單|額度|回饋|優惠|手續費|查看|明細|感謝|謝謝|銀行|序號|編號|提醒|通知|綁定|訂單|發票|驗證|授權|扣費|支付|^國[內外]$|^海外$|^國內外$|""" +
+            """\d{1,2}[/:]\d{2}|\d{7,}|[•●*]{2}|[<>{}@=]|https?://|visa\b|mastercard|card ending|^line\s*(?:pay|錢包|wallet)\b|TWD\b|NTD\b|\b(?:paid|spent|purchase|transaction|amount)\b""",
+        RegexOption.IGNORE_CASE,
+    )
     /** 金額旁邊那一行裡，從這些欄位開始就不是店名了 */
     private val fields = Regex("""(?:付款後餘額|餘額|付款方式|付款工具|交易時間|付款時間|交易日期|日期|時間|訂單編號|交易序號|交易編號)\s*[:：]?.*$""")
     private val dateLike = Regex("""^\d{1,4}[/\-.]\d{1,2}|^[\d/\-.: ]+$""")
@@ -225,34 +179,23 @@ object PaymentParser {
     fun categorizeMerchant(name: String): String =
         categorize(name).takeIf { it != "other" } ?: nameHints.firstOrNull { it.second.containsMatchIn(name) }?.first ?: "other"
 
-    private fun String.toAmount() = replace(",", "").toDoubleOrNull()?.takeIf { it > 0 && it < 10_000_000 }
-
-    fun amountOf(text: String): Double? {
-        labeledAmount.find(text)?.groupValues?.get(1)?.toAmount()?.let { return it }
-        for (m in currencyAmount.findAll(text)) {
-            val before = text.substring(maxOf(0, m.range.first - 6), m.range.first)
-            if (otherAmount.containsMatchIn(before)) continue
-            val v = (m.groups[1] ?: m.groups[2])?.value?.toAmount() ?: continue
-            return v
-        }
-        return null
-    }
+    fun amountOf(text: String): Double? = PaymentAmounts.read(PaymentMethods.normalize(text))
 
     /** 店名後面常接著金額或時間，一起切掉 */
     private fun tidy(name: String): String? =
         name.replace(nextField, "")
             .replace(Regex("""\s*(?:$CUR\s*[\d,]|[\d,]+(?:\.\d+)?\s*元|\d{1,2}:\d{2}).*$""", RegexOption.IGNORE_CASE), "")
-            .trim(' ', '　', '：', ':', '-', '·', '•', '。')
-            .takeIf { it.isNotEmpty() && !dateLike.containsMatchIn(it) }
+            .trim(' ', '　', '：', ':', '-', '·', '•', '。', '.', ',', '(', ')')
+            .takeIf { it.isNotEmpty() && (!dateLike.containsMatchIn(it) || it.startsWith("7-11")) }
 
-    fun merchantOf(text: String): String? = merchantRaw(text)?.let(::cleanMerchant)?.takeIf { it.length >= 2 }
+    fun merchantOf(text: String): String? = merchantRaw(PaymentMethods.normalize(text))?.let(::cleanMerchant)?.takeIf(::looksLikeStore)
 
     private fun merchantRaw(text: String): String? {
         // 有標籤的最可靠；「給 X」「於 X 付款」可能抓到「給您」「於您的帳戶」，要再檢查
-        for (m in labeledMerchant.findAll(text)) tidy(m.groupValues[1])?.let { return it }
+        for (m in labeledMerchant.findAll(text)) tidy(m.groupValues[1])?.takeIf(::looksLikeStore)?.let { return it }
         val t = text.replace(dateTime, " ")
-        for (re in listOf(tradeMerchant, quotedMerchant, toMerchant, atMerchant, bracketMerchant)) {
-            for (m in re.findAll(t)) tidy(m.groupValues[1])?.takeIf(::plausible)?.let { return it }
+        for (re in listOf(tradeMerchant, quotedMerchant, toMerchant, atMerchant, bracketMerchant, englishMerchant)) {
+            for (m in re.findAll(t)) tidy(m.groupValues[1])?.takeIf { plausible(it) && looksLikeStore(it) }?.let { return it }
         }
         for (m in afterAmount.findAll(t)) {
             m.groupValues[1].replace(noise, " ").replace(Regex("""\s+"""), " ").let(::tidy)?.takeIf { plausible(it) && looksLikeStore(it) }?.let { return it }
@@ -269,7 +212,7 @@ object PaymentParser {
      */
     fun cleanMerchant(raw: String): String {
         var n = raw.trim()
-        n = n.replace(Regex("""^(?:paypal|linepay|line pay|jkopay|google|apple pay|sq|sp|tst)\s*\*\s*""", RegexOption.IGNORE_CASE), "")
+        n = n.replace(Regex("""^(?:paypal|linepay|line pay|jkopay|google|apple pay|icash pay|pxpay|pluspay|ecpay|sq|sp|tst)\s*\*\s*""", RegexOption.IGNORE_CASE), "")
         n = n.replace(Regex("""\s*\*\s*"""), " ")
         n = n.replace(Regex("""\s*(?:股份有限公司|有限公司|企業社|台灣分公司|臺灣分公司|分公司)"""), " ")
         n = n.replace(Regex("""\s*#\s*\d+|\s+\d{4,}$"""), "")
@@ -290,6 +233,12 @@ object PaymentParser {
     /** 刷卡通知常見的英文代號 → 中文名字 */
     private val aliases = listOf(
         listOf("pxmart", "px mart") to "全聯",
+        listOf("louisa coffee") to "路易莎",
+        listOf("taiwan railway") to "台鐵",
+        listOf("taiwan taxi") to "台灣大車隊",
+        listOf("shopee") to "蝦皮購物",
+        listOf("momo shopping") to "momo 購物",
+        listOf("ok mart", "okmart") to "OK超商",
         listOf("familymart", "family mart") to "全家",
         listOf("7-eleven", "7eleven", "president chain") to "7-ELEVEN",
         listOf("hi-life", "hilife") to "萊爾富",
@@ -317,60 +266,57 @@ object PaymentParser {
             .firstOrNull(::looksLikeStore)
     }
 
-    private fun looksLikeStore(s: String) = s.length in 2..30 && s.any(Char::isLetter) && !notAStore.containsMatchIn(s)
+    // 交易單號、分段卡號及聯絡資料即使出現在商家欄也不作為店名。
+    private val accountNumber = Regex("""(?:\d[ \-]?){9,}|[A-Z]{0,5}\d[A-Z0-9_-]{10,}""", RegexOption.IGNORE_CASE)
+    private val funding = Regex("""(?:信用)?卡片|信用卡|電子支付|卡友|簽帳金融卡|付款方式|綁定卡|刷卡|金融卡|交易通知""")
 
-    fun parse(text: String, hintSource: String? = null): Parsed? = parse(text, text, hintSource, null)
+    private fun looksLikeStore(s: String) = s.length in 2..60 && (s == "7-11" || s.any(Char::isLetter)) &&
+        s.none { it.isISOControl() } && !notAStore.containsMatchIn(s) && !accountNumber.containsMatchIn(s) && !isPlaceholder(s) && !PaymentMethods.isBank(s) &&
+        !PaymentMethods.names.values.any { it.equals(s, ignoreCase = true) }
 
-    /**
-     * [all]：標題加內文，用來判斷付款方式和類別；[body]：只有內文，用來找金額和店名（標題常常是銀行名稱，不是店名）。
-     * [storeTitle]：錢包 App 的通知標題就是店名（例如 Google 錢包）。
-     */
-    private fun parse(all: String, body: String, hintSource: String?, storeTitle: String?): Parsed? {
-        val amount = amountOf(body) ?: amountOf(all) ?: return null
-        val source = sources.firstOrNull { it.second.containsMatchIn(all) }?.first ?: hintSource ?: "other"
-        val merchant = merchantOf(body) ?: storeTitle?.trim()?.takeIf(::looksLikeStore)?.let(::cleanMerchant)
+    fun parse(text: String, hintSource: String? = null): Parsed? {
+        val value = PaymentMethods.normalize(text)
+        return parse(value, PaymentMethods.method(value) ?: hintSource, merchantOf(value))
+    }
+
+    private fun parse(all: String, hintSource: String?, merchant: String?): Parsed? {
+        val amount = PaymentAmounts.read(all) ?: return null
+        val source = hintSource ?: "other"
         return Parsed(
             amount = amount,
             merchant = merchant ?: unnamed[source] ?: "未知商家",
             source = source,
-            // 先看店名；店名看不出來再看整則通知（例如「Uber Eats 訂單」）
-            category = merchant?.let(::categorize)?.takeIf { it != "other" } ?: categorize(all).takeIf { it != "other" }
+            category = merchant?.let(::categorize)?.takeIf { it != "other" } ?: categorize(all.replace(funding, "")).takeIf { it != "other" }
                 ?: merchant?.let(::categorizeMerchant) ?: "other",
             knownMerchant = merchant != null,
         )
     }
 
-    /** 判斷一則系統通知是不是付款；不是的話說明原因（「最近的付款通知」會顯示） */
+    /** 解析與實際監聽共用同一條路徑，測試頁也能還原只有標題與金額的電子錢包。 */
     fun parseNotification(n: Notice): Result {
-        val title = n.title?.trim().orEmpty()
-        val body = n.lines.map { it.trim() }.filter { it.isNotEmpty() && it != title }.distinct().joinToString("\n")
-        val all = listOf(title, body).filter { it.isNotEmpty() }.joinToString("\n")
-        if (n.packageName == LINE_APP) {
-            // 標題是聊天對象；有些版本標題只寫「LINE」，內文開頭才是帳號名稱
-            val who = if (title.isEmpty() || title.equals("LINE", ignoreCase = true)) body.lineSequence().firstOrNull().orEmpty() else title
-            if (!lineOfficial.containsMatchIn(who)) return Result.Skipped("LINE 的聊天訊息")
-        }
-        notSpending.find(all)?.let { return Result.Skipped("有「${it.value}」，不是一筆花費") }
-        val wallet = walletOf(n)
-        if (wallet == null && !paymentWords.containsMatchIn(all)) return Result.Skipped("不是付款通知")
-        // 銀行、LINE錢包的官方帳號也會發「刷卡滿 3,000 享回饋」這種廣告；寫了「付款完成」之類的就一定是真的付款
-        if (wallet == null && !doneWords.containsMatchIn(all)) promo.find(all)?.let { return Result.Skipped("有「${it.value}」，像是廣告") }
-        // 錢包 App 的標題常常就是店名（Google 錢包）；標題是錢包自己的名字（「悠遊付」「付款成功」）就不算
-        val storeTitle = title.takeIf { wallet != null && !walletLabel.containsMatchIn(it) && !paymentWords.containsMatchIn(it) && it != n.appLabel }
-        val p = parse(all, body.ifEmpty { all }, wallet ?: if (n.packageName == LINE_APP) "linepay" else null, storeTitle)
-            ?: return Result.Skipped("找不到金額")
+        val title = PaymentMethods.normalize(n.title.orEmpty()).take(200)
+        val body = n.lines.asSequence().take(24).map(PaymentMethods::normalize)
+            .filter { it.isNotEmpty() && it != title }.distinct().joinToString("\n").take(4096)
+        val all = if (title.isEmpty()) body else if (body.isEmpty()) title else "$title\n$body"
+        val wallet = PaymentMethods.wallet(n)
+        val storeTitle = title.takeIf { wallet != null && it != n.appLabel && it !in listOf("全聯福利中心", "OPENPOINT", "有OPENPOINT真好") && !PaymentRules.hasPayment(it) &&
+            !currencyAmount.containsMatchIn(it) && PaymentMethods.method(it) == null && looksLikeStore(it) }?.let(::cleanMerchant)
+        PaymentRules.rejection(n, all, wallet, storeTitle)?.let { return Result.Skipped(it) }
+        val source = PaymentMethods.source(n, all)
+        val merchant = merchantOf(body.ifEmpty { all }) ?: storeTitle?.takeIf(::looksLikeStore)
+        val p = parse(all, source, merchant) ?: return Result.Skipped(
+            if (PaymentAmounts.foreignOnly(all)) "沒有明確的新台幣實付金額" else "找不到可確認的付款金額",
+        )
         return Result.Payment(p)
     }
 
-    /** 值得留在「最近的付款通知」的通知：付款相關的 App、LINE 的付款或銀行帳號，或提到付款又有金額（一般聊天不留） */
+    /** 私人訊息、驗證碼不留紀錄。只保留辨識付款所需的資訊。 */
     fun looksPaymentRelated(n: Notice): Boolean {
-        val title = n.title.orEmpty()
-        val all = (listOf(title) + n.lines).joinToString("\n")
-        return when (n.packageName) {
-            LINE_APP -> lineOfficial.containsMatchIn(title.ifEmpty { n.lines.firstOrNull().orEmpty() }) ||
-                (title.equals("LINE", ignoreCase = true) && lineOfficial.containsMatchIn(n.lines.firstOrNull().orEmpty()))
-            else -> walletOf(n) != null || (paymentWords.containsMatchIn(all) && currencyAmount.containsMatchIn(all))
-        }
+        if (!PaymentMethods.isPaymentSender(n)) return false
+        val all = PaymentMethods.normalize((listOfNotNull(n.title) + n.lines.take(24)).joinToString("\n"))
+        if (PaymentRules.sensitive(all)) return false
+        return PaymentMethods.wallet(n) != null || (PaymentRules.aboutMoney(all) &&
+            (PaymentMethods.isMessageApp(n.packageName) || PaymentMethods.isBank(n) || currencyAmount.containsMatchIn(all)))
     }
 
     /** 從系統通知判斷是不是付款通知（只有標題和內文時） */

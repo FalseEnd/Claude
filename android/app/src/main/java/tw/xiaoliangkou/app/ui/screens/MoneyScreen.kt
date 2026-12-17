@@ -95,7 +95,7 @@ internal data class LedgerFilter(
     val periodLabel get() = when (period) { "month" -> "本月"; "7" -> "近 7 天"; else -> "近 30 天" }
 
     /** 依手機當地日期分組及篩選，涵蓋第一天的整天，跨月、夏令時間也一致。 */
-    fun filter(rows: List<Expense>, today: LocalDate = LocalDate.now()): List<Expense> {
+    fun filter(rows: List<Expense>, today: LocalDate = LocalDate.now(), methods: Map<String, String> = emptyMap()): List<Expense> {
         val first = when (period) {
             "month" -> today.withDayOfMonth(1)
             "7" -> today.minusDays(6)
@@ -104,7 +104,8 @@ internal data class LedgerFilter(
         val q = text.trim()
         return rows.filter { row ->
             Fmt.localDate(row.time) in first..today && (category.isEmpty() || row.category == category) &&
-                (q.isEmpty() || row.merchant.contains(q, ignoreCase = true) || Catalog.category(row.category).label.contains(q))
+                (q.isEmpty() || row.merchant.contains(q, ignoreCase = true) || Catalog.category(row.category).label.contains(q) ||
+                    methods[row.id]?.contains(q, ignoreCase = true) == true || Catalog.sources[row.source]?.contains(q, ignoreCase = true) == true)
         }
     }
 
@@ -118,12 +119,12 @@ internal data class LedgerFilter(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LedgerControls(value: LedgerFilter, change: (LedgerFilter) -> Unit, close: () -> Unit) {
+private fun LedgerControls(value: LedgerFilter, change: (LedgerFilter) -> Unit, close: () -> Unit, mine: Boolean) {
     CuteCard {
         Segmented(listOf("7" to "近 7 天", "30" to "近 30 天", "month" to "本月"), value.period) {
             change(value.copy(period = it))
         }
-        CuteField(value.text, { change(value.copy(text = it.take(60))) }, "搜尋商家或類別", placeholder = "輸入店名或消費項目")
+        CuteField(value.text, { change(value.copy(text = it.take(60))) }, if (mine) "商家、類別或付款方式" else "搜尋商家或類別", placeholder = "輸入店名或消費項目")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ChoiceChip("全部", value.category.isEmpty()) { change(value.copy(category = "")) }
             Catalog.categories.forEach { item ->
@@ -146,12 +147,18 @@ fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
     var own by rememberSaveable(s.myId, stateSaver = LedgerFilter.saver) { mutableStateOf(LedgerFilter()) }
     var other by rememberSaveable(s.couple?.id, s.canSeePartnerExpenses, stateSaver = LedgerFilter.saver) { mutableStateOf(LedgerFilter()) }
     val mine = who == "me"
+    val receipts by vm.container.autoBookkeeping.entries.collectAsState()
+    val methods = remember(receipts, mine) {
+        if (mine) receipts.asReversed().mapNotNull { row ->
+            row.expenseId?.let { id -> Catalog.sources[row.source]?.let { id to it } }
+        }.toMap() else emptyMap()
+    }
     val allowed = mine || s.canSeePartnerExpenses
     val filter = if (mine) own else other
     fun change(value: LedgerFilter) { if (mine) own = value else other = value }
     val today = LocalDate.now()
     val rows = if (mine) s.myExpenses else Derived.visiblePartnerExpenses(s)
-    val visible = remember(rows, filter, today) { filter.filter(rows, today) }
+    val visible = remember(rows, filter, today, methods) { filter.filter(rows, today, methods) }
     val counted = visible.filter { it.amount != null }
     val pending = visible.filter { it.waitingForGuess }
     val listState = rememberTabListState("money")
@@ -183,7 +190,7 @@ fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
             }
             return@LazyColumn
         }
-        if (searching) item { LedgerControls(filter, ::change, ::closeFilters) }
+        if (searching) item { LedgerControls(filter, ::change, ::closeFilters, mine) }
         else if (filter.active) item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val labels = listOfNotNull(filter.periodLabel,
@@ -199,7 +206,7 @@ fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
         if (mine) item {
             ButtonRow(spacing = 10.dp) {
                 CuteButton("記一筆", icon = Icons.Rounded.Add) { sheet(SheetSpec.ExpenseEdit(null)) }
-                SoftButton("測試自動記帳", icon = Icons.Rounded.NotificationsActive) { sheet(SheetSpec.ParseTest) }
+                SoftButton(if (receipts.any { it.pending }) "待補記" else "自動記帳", icon = Icons.Rounded.NotificationsActive) { sheet(SheetSpec.ParseTest) }
             }
         }
         val groups = visible.filter { mine || !it.waitingForGuess }.sortedByDescending { it.time }.groupBy { Fmt.localDate(it.time) }
@@ -213,10 +220,10 @@ fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
                     Text(Fmt.money(list.sumOf { it.amount ?: 0.0 }), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(list, key = { it.id }) { e -> ExpenseRow(e, mine) { sheet(if (mine) SheetSpec.ExpenseEdit(e.id) else SheetSpec.ExpenseView(e.id)) } }
+            items(list, key = { it.id }) { e -> ExpenseRow(e, mine, methods[e.id]) { sheet(if (mine) SheetSpec.ExpenseEdit(e.id) else SheetSpec.ExpenseView(e.id)) } }
         }
         if (mine) item {
-            Note("自動記帳：在「我的 › 權限與背景執行」開啟通知存取權後，LINE Pay、街口、銀行的付款通知會自動記下來。同一筆交易重複通知會自動合併。", "🤖")
+            Note("點「自動記帳」可檢查通知權限、試算支付通知或查看最近的記帳結果。", "🤖")
         }
     }
 }
@@ -231,7 +238,8 @@ private fun Summary(list: List<Expense>, pending: Int, mine: Boolean, partner: S
             Text("${list.size} 筆" + if (pending > 0) " · 另有 $pending 筆待猜" else "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CountUpText(total.toInt(), MaterialTheme.typography.headlineLarge, prefix = "NT$")
+            if (total == total.toInt().toDouble()) CountUpText(total.toInt(), MaterialTheme.typography.headlineLarge, prefix = "NT$")
+            else Text(Fmt.money(total), style = MaterialTheme.typography.headlineLarge)
             Text(if (mine) "我的支出" else "$partner 的支出", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
         }
         if (byCat.isNotEmpty()) CategoryBars(byCat, if (mine) Cute.colors.me else Cute.colors.partner, Fmt::money)
@@ -272,12 +280,12 @@ private fun GuessCard(s: AppState, pending: List<Expense>, sheet: (SheetSpec) ->
 }
 
 @Composable
-private fun ExpenseRow(e: Expense, mine: Boolean, onClick: () -> Unit) {
+private fun ExpenseRow(e: Expense, mine: Boolean, method: String?, onClick: () -> Unit) {
     val c = Catalog.category(e.category)
     // 時間放前面，換行時最常看的時間一定在第一行；「LINE Pay」用不換行空格連起來，不會拆成兩行
     val tags = buildList {
         add(Fmt.time(e.time))
-        add((Catalog.sources[e.source] ?: "付款通知").replace(' ', '\u00A0'))
+        add((method ?: Catalog.sources[e.source] ?: "付款通知").replace(' ', '\u00A0'))
         if (mine && e.visibility == "private") add("不給看")
         if (mine && e.visibility == "surprise") add("禮物 · ${e.revealOn?.let { Fmt.parseDate(it)?.let(Fmt::md) } ?: ""} 公開")
         if (mine && e.guessable) add(e.theirGuess?.let { "對方猜 ${Fmt.money(it)}" } ?: "開放猜")
@@ -397,7 +405,8 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
     val initialReveal = rememberSaveable { e?.revealOn ?: LocalDate.now().plusDays(30).toString() }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var merchant by rememberSaveable { mutableStateOf(e?.merchant ?: "") }
-    var amount by rememberSaveable { mutableStateOf(e?.amount?.toLong()?.toString() ?: "") }
+    val originalAmount = e?.amount?.let { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
+    var amount by rememberSaveable { mutableStateOf(originalAmount) }
     // 記成「其他」的（自動記帳看不出來）先不算選好，跟著店名猜；改店名時猜的類別也跟著變
     var category by rememberSaveable { mutableStateOf(e?.category?.takeIf { it != "other" }) }
     var picked by rememberSaveable { mutableStateOf(false) }
@@ -405,7 +414,7 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
     var reveal by rememberSaveable { mutableStateOf(initialReveal) }
     var guessable by rememberSaveable { mutableStateOf(e?.guessable ?: false) }
     tw.xiaoliangkou.app.ui.SheetDraftGuard(
-        merchant != e?.merchant.orEmpty() || amount != e?.amount?.toLong()?.toString().orEmpty() ||
+        merchant != e?.merchant.orEmpty() || amount != originalAmount ||
             (picked && category != e?.category) || visibility != (e?.visibility ?: "shared") ||
             (visibility == "surprise" && reveal != initialReveal) || guessable != (e?.guessable ?: false)
     )
@@ -415,7 +424,10 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (e == null) "記一筆" else "編輯開銷", style = MaterialTheme.typography.titleLarge)
         CuteField(merchant, { merchant = it.take(60) }, "商家或項目", placeholder = "例如：鼎泰豐")
-        CuteField(amount, { amount = it.filter(Char::isDigit).take(8) }, "金額（NT$）", keyboard = KeyboardType.Number)
+        CuteField(amount, {
+            val value = it.replace(",", "").replace("，", "").replace('。', '.')
+            if (value.matches(Regex("""[0-9]{0,8}(?:\.[0-9]{0,2})?"""))) amount = value
+        }, "金額（NT$）", keyboard = KeyboardType.Decimal)
         Text("類別", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Catalog.categories.forEach { c -> ChoiceChip(c.label, (category ?: suggested) == c.key, c.emoji) { category = c.key; picked = true } }
@@ -426,7 +438,7 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
             DateField("這天之後才讓 ${s.partnerName} 看到", reveal) { reveal = it }
         }
         ToggleRow("開放 ${s.partnerName} 猜金額", guessable, "猜之前對方看不到金額", "💰", enabled = visibility == "shared") { guessable = it }
-        CuteButton("儲存", Modifier.fillMaxWidth(), enabled = merchant.isNotBlank() && (amount.toLongOrNull() ?: 0) > 0 && !vm.busy) {
+        CuteButton("儲存", Modifier.fillMaxWidth(), enabled = merchant.isNotBlank() && (amount.toDoubleOrNull() ?: 0.0) > 0 && !vm.busy) {
             val name = merchant.trim()
             val cat = category ?: suggested
             // 學起來：改了店名或自己選了類別，下次同一家店（自動記帳、自己記帳）就照這樣記
@@ -448,87 +460,6 @@ fun ExpenseEditSheet(s: AppState, vm: AppViewModel, id: String?, close: () -> Un
                 vm.act("已刪除", onDone = close) { it.deleteExpense(e.id) }
             }
         }
-    }
-}
-
-/** 測試自動記帳：貼一則通知看看會怎麼記；下面是最近收到的付款通知（原文、有沒有記、為什麼） */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ParseTestSheet(vm: AppViewModel, close: () -> Unit) {
-    // 通知標題、內容（LINE Pay 是 2026-10 實際收到的「LINE錢包」付款訊息）
-    val samples = listOf(
-        Triple("LINE Pay", "LINE錢包", "付款\nNT$ 24\n付款完成。\n2026.10.16 12:22 (GMT+0800)\n商店名稱\nOK超商\n付款後餘額\nNT$ 111"),
-        Triple("信用卡", "國泰世華", "【國泰世華】您的卡片末四碼1234於10/15 12:03消費新台幣1,280元，商店：UNIQLO 微風南山店"),
-        Triple("街口", "街口支付", "您已付款 65 元給 全家便利商店 松仁店"),
-        Triple("行動支付", null, "Apple Pay 交易：台灣高鐵 NT$1,490"),
-    )
-    val log by vm.container.autoBookkeeping.entries.collectAsState()
-    val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf(samples[0].second) }
-    var text by remember { mutableStateOf(samples[0].third) }
-    val result = remember(title, text) { PaymentParser.parseNotification(PaymentParser.Notice("", title, listOf(text))) }
-    val parsed = (result as? PaymentParser.Result.Payment)?.parsed?.let(vm.container.merchants::apply)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("測試自動記帳", style = MaterialTheme.typography.titleLarge)
-        Text("開啟通知存取權後，App 會在背景自動處理付款通知。這裡可以貼一則通知看看會怎麼被記下來。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            samples.forEach { (l, ti, t) -> ChoiceChip(l, text == t) { title = ti; text = t } }
-        }
-        CuteField(title.orEmpty(), { title = it.ifEmpty { null } }, "通知標題（例如 LINE錢包）")
-        CuteField(text, { text = it }, "通知內容", singleLine = false)
-        when {
-            result is PaymentParser.Result.Skipped -> Note("不會記帳：${result.reason}", "🤔")
-            parsed != null -> CuteCard(color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("金額", Fmt.money(parsed.amount), Modifier.weight(1f))
-                    StatTile("類別", Catalog.category(parsed.category).label, Modifier.weight(1f))
-                }
-                StatTile("商家", parsed.merchant, Modifier.fillMaxWidth(), sub = "來源：${Catalog.sources[parsed.source]}")
-                if (!parsed.knownMerchant) {
-                    Text("通知裡沒有店名，先記成「${parsed.merchant}」，之後點這筆就能改。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        CuteButton("加入我的帳本", Modifier.fillMaxWidth(), enabled = parsed != null) {
-            val p = parsed ?: return@CuteButton
-            vm.act("已記下 ${p.merchant} ${Fmt.money(p.amount)}", onDone = close) {
-                it.saveExpense(null, buildJsonObject {
-                    put("merchant", p.merchant); put("amount", p.amount); put("category", p.category); put("source", "notification")
-                })
-            }
-        }
-
-        Text("最近收到的付款通知", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-        if (log.isEmpty()) {
-            Note("還沒有收到付款通知。開啟通知存取權後，付款通知會出現在這裡，看得到通知原文和有沒有記帳。", "📭")
-        } else {
-            log.forEach { e -> PaymentLogRow(e) { title = e.title.ifEmpty { null }; text = e.text } }
-            Text("點一則可以把原文放到上面測試。紀錄只存在這支手機，最多留 ${tw.xiaoliangkou.app.service.AutoBookkeeping.MAX_ENTRIES} 則。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SoftButton("清除紀錄", Modifier.fillMaxWidth(), icon = Icons.Rounded.Delete) { scope.launch { vm.container.autoBookkeeping.clear() } }
-        }
-    }
-}
-
-@Composable
-private fun PaymentLogRow(e: tw.xiaoliangkou.app.service.AutoBookkeeping.Entry, onClick: () -> Unit) {
-    val (emoji, color) = when (e.outcome) {
-        "記下" -> "✅" to Cute.colors.mint.copy(alpha = 0.25f)
-        "補上店名" -> "✏️" to Cute.colors.sky.copy(alpha = 0.25f)
-        else -> "⏭️" to MaterialTheme.colorScheme.surfaceVariant
-    }
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(color).bouncyClick(onClick = onClick).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IllustratedIcon(emoji, Modifier.size(22.dp), e.outcome)
-            TidyText(
-                "${e.outcome} · ${e.app}${e.title.takeIf { it.isNotBlank() && it != e.app }?.let { "（$it）" }.orEmpty()} · ${Fmt.rel(java.time.Instant.ofEpochMilli(e.at))}",
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Text(e.detail, style = MaterialTheme.typography.bodyMedium)
-        Text(e.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -400,6 +400,7 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
 
     sheet?.let { current ->
         SheetHost(s, vm, current, close = { if (sheet == current) sheet = null },
+            onExpenseEdit = { if (sheet == current) sheet = SheetSpec.ExpenseEdit(it) },
             onPlaceSaved = { if (sheet == current) mapPlace = "" to it }) { day ->
             if (current is SheetSpec.EventEdit && current.initialPlace.isNotBlank()) open("calendar/$day")
             else calendarJump = day to System.nanoTime()
@@ -441,17 +442,18 @@ private fun UnpairedScaffold(vm: AppViewModel, pendingRoute: String?, routeHandl
 /** 打開的底部面板。[onEventSaved]：存好約會後日曆跳到那天 */
 @Composable
 private fun SheetHost(s: tw.xiaoliangkou.app.data.AppState, vm: AppViewModel, current: SheetSpec,
-    close: () -> Unit, onPlaceSaved: (String) -> Unit = {}, onEventSaved: (LocalDate) -> Unit) = key(current) {
+    close: () -> Unit, onPlaceSaved: (String) -> Unit = {}, onExpenseEdit: ((String) -> Unit)? = null,
+    onEventSaved: (LocalDate) -> Unit) = key(current) {
     // 有填資料的面板，滑掉、點外面或按返回時先確認。
     val guarded = current is SheetSpec.DayEntryEdit || current is SheetSpec.MemoEdit || current is SheetSpec.NoteEdit ||
         current is SheetSpec.EventEdit || current is SheetSpec.PlaceEdit || current is SheetSpec.ExpenseEdit
-    XlkSheet(guarded, close) {
+    XlkSheet(guarded, close, scrollContent = current != SheetSpec.ParseTest) {
         when (current) {
             is SheetSpec.Comfort -> ComfortSheet(s, vm, replyTo = current.replyTo, close = close)
             is SheetSpec.GuessIt -> GuessSheet(s, vm, current.id, close)
             is SheetSpec.ExpenseEdit -> ExpenseEditSheet(s, vm, current.id, close)
             is SheetSpec.ExpenseView -> ExpenseViewSheet(s, current.id, close)
-            SheetSpec.ParseTest -> ParseTestSheet(vm, close)
+            SheetSpec.ParseTest -> ParseTestSheet(vm, onExpenseEdit, close)
             SheetSpec.Avatar -> AvatarSheet(s, vm, close)
             is SheetSpec.PlaceEdit -> PlaceSheet(s, vm, current.id, current.lat, current.lng, current.name, current.relocating, onPlaceSaved, close)
             is SheetSpec.EventEdit -> EventSheet(s, vm, current.id, current.date, current.initialPlace,
@@ -489,7 +491,9 @@ fun SheetDraftGuard(dirty: Boolean) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun XlkSheet(guarded: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun XlkSheet(
+    guarded: Boolean, close: () -> Unit, scrollContent: Boolean = true, content: @Composable () -> Unit,
+) {
     val draft = remember { SheetDraft() }
     var askDiscard by remember { mutableStateOf(false) }
     // 往下滑、點外面：先擋下來問
@@ -508,7 +512,10 @@ internal fun XlkSheet(guarded: Boolean, close: () -> Unit, content: @Composable 
             else scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) close() }
         }
         CompositionLocalProvider(LocalSheetDraft provides draft) {
-            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+            // 自動記帳有固定的分頁列，只有下方的內容需要捲動。
+            val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(Modifier.fillMaxWidth().imePadding().then(scroll)
+                .padding(start = 20.dp, end = 20.dp, bottom = if (scrollContent) 32.dp else 12.dp)) {
                 content()
             }
         }

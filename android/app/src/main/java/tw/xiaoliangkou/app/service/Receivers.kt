@@ -1,6 +1,13 @@
 package tw.xiaoliangkou.app.service
 
 import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.os.Build
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import tw.xiaoliangkou.app.AppContainer
 import tw.xiaoliangkou.app.container
 import tw.xiaoliangkou.app.core.Catalog
+import tw.xiaoliangkou.app.core.PaymentMethods
 import tw.xiaoliangkou.app.data.AppException
 import tw.xiaoliangkou.app.data.SettingsStore
 
@@ -23,15 +31,56 @@ import tw.xiaoliangkou.app.data.SettingsStore
  * 需要使用者在系統設定開啟「通知存取權」；怎麼判斷、怎麼去重見 [AutoBookkeeping] 和 [tw.xiaoliangkou.app.core.PaymentParser]。
  */
 class PaymentListener : NotificationListenerService() {
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _connected.value = true
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        _connected.value = false
+        if (granted(this) && applicationContext.container.prefs.value?.autoBookkeeping == true) reconnect(this)
+    }
+
+    override fun onDestroy() {
+        _connected.value = false
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (!eligible(sbn.packageName, sbn.notification)) return
         val c = applicationContext.container
-        c.scope.launch {
-            // App 可能才剛被叫起來：先等設定載入，才知道有沒有登入、有沒有開自動記帳
-            withTimeoutOrNull(10_000) { c.prefs.first { it != null } }
-            runCatching { c.autoBookkeeping.handle(sbn.packageName, sbn.notification, sbn.postTime) }
+        c.scope.launch(Dispatchers.Default) {
+            // 冷啟動時先等登入和偏好設定。關閉時不讀內文，示範模式只用本機範例。
+            val prefs = withTimeoutOrNull(10_000) { c.prefs.first { it != null } } ?: return@launch
+            if (!prefs.autoBookkeeping || prefs.mode != SettingsStore.Mode.REMOTE || prefs.session == null) return@launch
+            runCatching { c.autoBookkeeping.handle(sbn.packageName, sbn.notification, sbn.postTime, sbn.key) }
         }
+    }
+
+    companion object {
+        private val _connected = MutableStateFlow(false)
+        val connected = _connected.asStateFlow()
+
+        internal fun eligible(pkg: String, n: Notification): Boolean {
+            if (pkg == "tw.xiaoliangkou.app" || pkg.startsWith("tw.xiaoliangkou.app.") || PaymentMethods.isPrivateApp(pkg)) return false
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
+            if (n.category in setOf(Notification.CATEGORY_SERVICE, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_PROMO,
+                    Notification.CATEGORY_CALL, Notification.CATEGORY_TRANSPORT)) return false
+            if (n.category == Notification.CATEGORY_MESSAGE && !PaymentMethods.isMessageApp(pkg) && PaymentMethods.label(pkg) == null) return false
+            return true
+        }
+
+        fun granted(context: Context) = runCatching {
+            if (Build.VERSION.SDK_INT >= 27) {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.isNotificationListenerAccessGranted(ComponentName(context, PaymentListener::class.java)) == true
+            } else NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }.getOrDefault(false)
+
+        fun reconnect(context: Context) = runCatching {
+            requestRebind(ComponentName(context, PaymentListener::class.java))
+        }.isSuccess
     }
 }
 

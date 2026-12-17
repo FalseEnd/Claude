@@ -957,13 +957,14 @@ class RemoteRepository(
     override suspend fun reportPlaceEvent(placeId: String, arrive: Boolean) {
         apiCall { api.placeEvent(placeId, buildJsonObject { put("kind", if (arrive) "arrive" else "leave") }) }
     }
-    override suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String): String? =
+    override suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String, occurredAt: Instant?): String? =
         createExpense(buildJsonObject {
             put("amount", parsed.amount)
             put("merchant", parsed.merchant.take(60))
             put("category", parsed.category)
             put("source", "notification")
             put("dedupeKey", dedupeKey)
+            if (occurredAt != null) put("occurredAt", occurredAt.toString())
         })
 
     override fun setMyDevice(d: DeviceStatus) = _state.update { it.copy(myDevice = d) }

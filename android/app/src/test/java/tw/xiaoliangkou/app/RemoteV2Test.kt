@@ -176,6 +176,26 @@ class RemoteV2Test {
         }
     }
 
+    @Test fun autoPaymentSendsThePurchaseTimeAndOnlyLedgerFields() = runBlocking<Unit> {
+        val r = repo()
+        val at = java.time.Instant.parse("2026-12-17T15:59:58Z")
+        val purchase = """{"id":"x","userId":"u-1","amount":129.50,"merchant":"星巴克","source":"notification","occurredAt":"$at"}"""
+        val parsed = tw.xiaoliangkou.app.core.PaymentParser.Parsed(129.50, "星巴克", "jkopay", "drink")
+        rpc("app_create_expense") { purchase }
+        try {
+            assertEquals("x", r.addAutoExpense(parsed, "stable-key", at))
+            val body = calls("POST /rest/v1/rpc/app_create_expense").last().json
+            assertEquals(setOf("amount", "merchant", "category", "source", "dedupeKey", "occurredAt"), body.keys)
+            assertEquals("notification", body.getValue("source").jsonPrimitive.content)
+            assertEquals(at.toString(), body.getValue("occurredAt").jsonPrimitive.content)
+            assertEquals("stable-key", body.getValue("dedupeKey").jsonPrimitive.content)
+            assertEquals(at, r.state.value.myExpenses.single().time)
+            rpc("app_create_expense") { """{"duplicate":true}""" }
+            assertEquals(null, r.addAutoExpense(parsed, "stable-key", at))
+            assertEquals(1, r.state.value.myExpenses.size)
+        } finally { r.close() }
+    }
+
     @Test fun confirmedWritesDoNotRequireASecondNetworkRoundTrip() = runBlocking<Unit> {
         val r = repo()
         val now = java.time.Instant.now()

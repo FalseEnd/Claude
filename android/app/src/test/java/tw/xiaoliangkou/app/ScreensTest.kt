@@ -341,7 +341,11 @@ class ScreensTest {
             book.handle(tw.xiaoliangkou.app.core.PaymentParser.LINE_APP, notice("LINE錢包", "付款 NT$ 24 付款完成。 商店名稱 OK超商 付款後餘額 NT$ 111"), System.currentTimeMillis() - 120_000)
         }
         sheet("35_sheet_parse_test") { tw.xiaoliangkou.app.ui.screens.ParseTestSheet(vm) {} }
+        compose.onNodeWithText("範例").performClick()
         compose.onNodeWithText("OK超商").assertExists()
+        compose.onNodeWithText("紀錄").performClick()
+        compose.onNodeWithText("最近的通知").assertExists()
+        compose.onNodeWithText("儲值", substring = true).assertExists()
     }
 
     /** 通知設定：常駐通知顯示對方狀態的開關、項目與預覽（對方是表情頭像） */

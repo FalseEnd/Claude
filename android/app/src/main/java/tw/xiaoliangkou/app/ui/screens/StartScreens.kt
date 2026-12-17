@@ -72,7 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.app.NotificationManagerCompat
+import tw.xiaoliangkou.app.service.PaymentListener
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
@@ -500,7 +500,7 @@ fun PermissionsScreen(vm: AppViewModel, back: (() -> Unit)?, done: (() -> Unit)?
             ShareService.start(context)
     }
     val hasBattery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
-    val hasListener = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    val hasListener = PaymentListener.granted(context)
     val hasActivity = Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACTIVITY_RECOGNITION)
     val hasNearby = NearbyRadar.hasPermission(context)
 
@@ -546,8 +546,8 @@ fun PermissionsScreen(vm: AppViewModel, back: (() -> Unit)?, done: (() -> Unit)?
             }
         }
         item {
-            Step("🤖", "自動記帳（選用）", "讀取 LINE Pay、街口、銀行的付款通知。打開設定後找到「小倆口自動記帳」", hasListener) {
-                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            Step("🤖", "自動記帳（選用）", "辨識支付錢包、超商和銀行的消費通知。請在設定找到「小倆口自動記帳」", hasListener) {
+                openPaymentAccess(context)
             }
         }
         if (Build.VERSION.SDK_INT >= 29) item {

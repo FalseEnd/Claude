@@ -355,7 +355,7 @@ interface CoupleRepository {
     fun setPartnerNearby(since: java.time.Instant?) {}
     suspend fun reportPlaceEvent(placeId: String, arrive: Boolean) {}
     /** 回傳新記帳的 id；同一筆已經記過就是 null */
-    suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String): String? = null
+    suspend fun addAutoExpense(parsed: PaymentParser.Parsed, dedupeKey: String, occurredAt: Instant? = null): String? = null
 }
 
 /** 分享停止或配對改變時清除舊值，之後即使離線、暫停到期也不會重新出現。 */
