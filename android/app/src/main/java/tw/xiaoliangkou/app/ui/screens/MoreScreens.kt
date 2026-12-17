@@ -1,7 +1,7 @@
 package tw.xiaoliangkou.app.ui.screens
 
-import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,39 +16,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -61,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +60,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
+import java.time.LocalDate
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -96,13 +85,12 @@ import tw.xiaoliangkou.app.ui.StatusText
 import tw.xiaoliangkou.app.ui.components.Avatar
 import tw.xiaoliangkou.app.ui.components.ButtonRow
 import tw.xiaoliangkou.app.ui.components.ChoiceChip
-import tw.xiaoliangkou.app.ui.components.CoupleCats
 import tw.xiaoliangkou.app.ui.components.CuteButton
 import tw.xiaoliangkou.app.ui.components.CuteCard
 import tw.xiaoliangkou.app.ui.components.CuteField
 import tw.xiaoliangkou.app.ui.components.EmojiBubble
 import tw.xiaoliangkou.app.ui.components.GiphyKeyCard
-import tw.xiaoliangkou.app.ui.components.MenuRow
+import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import tw.xiaoliangkou.app.ui.components.Note
 import tw.xiaoliangkou.app.ui.components.Pill
 import tw.xiaoliangkou.app.ui.components.ScreenHeader
@@ -115,89 +103,84 @@ import tw.xiaoliangkou.app.ui.components.ToggleRow
 import tw.xiaoliangkou.app.ui.components.bouncyClick
 import tw.xiaoliangkou.app.ui.components.cuteSlider
 import tw.xiaoliangkou.app.ui.theme.Cute
-import java.time.LocalDate
 
 @Composable
 fun MoreScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit = {}, open: (String) -> Unit) {
     val c = Cute.colors
     var confirmUnpair by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { ScreenHeader("我的") }
-        item {
-            CuteCard(color = c.partnerSoft) {
-                CoupleCats(height = 90.dp)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 點頭像換照片或表情
-                    Box(Modifier.bouncyClick { sheet(SheetSpec.Avatar) }) {
-                        Avatar(s.me?.displayName ?: "我", c.me, 52.dp, image = s.me?.avatarUrl)
-                        Icon(
-                            Icons.Rounded.PhotoCamera, "設定頭像", tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(22.dp).clip(CircleShape).background(c.card).padding(4.dp),
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        // 「示範」跟在名字後面，下面那行可以用整個寬度
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(s.me?.displayName ?: "我", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            if (s.demo) Pill("示範", MaterialTheme.colorScheme.tertiaryContainer)
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val groups = moreMenu(s, vm.container.lock.enabled, query)
+    val regularList = rememberLazyListState()
+    val results = rememberLazyListState()
+    val list = if (searching) results else regularList
+    OnTabReselected("more") { list.animateScrollToItem(0) }
+    fun closeSearch() {
+        query = ""
+        searching = false
+    }
+    BackHandler(enabled = searching) { closeSearch() }
+    Column {
+        if (searching) {
+            MenuSearch(query, { query = it; results.requestScrollToItem(0) }, ::closeSearch)
+        } else {
+            ScreenHeader("我的") {
+                IconButton({ searching = true }) { Icon(Icons.Rounded.Search, "搜尋功能") }
+            }
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (!searching) item(key = "profile") {
+                CuteCard(color = c.partnerSoft) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 點頭像換照片或表情
+                        Box(Modifier.bouncyClick { sheet(SheetSpec.Avatar) }) {
+                            Avatar(s.me?.displayName ?: "我", c.me, 52.dp, image = s.me?.avatarUrl)
+                            Icon(
+                                Icons.Rounded.PhotoCamera, "設定頭像", tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(22.dp).clip(CircleShape).background(c.card).padding(4.dp),
+                            )
                         }
-                        TidyText(
-                            // 數字和「天」之間是不換行空格：不會只剩「天」在第二行
-                            if (s.paired) "和 ${s.partnerName} 在一起 ${s.togetherSince?.let { Dates.daysTogether(it, LocalDate.now()) } ?: "—"}\u00A0天" else "還沒有配對",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(Modifier.weight(1f)) {
+                            // 「示範」跟在名字後面，下面那行可以用整個寬度
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(s.me?.displayName ?: "我", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (s.demo) Pill("示範", MaterialTheme.colorScheme.tertiaryContainer)
+                            }
+                            TidyText(
+                                // 數字和「天」之間是不換行空格：不會只剩「天」在第二行
+                                if (s.paired) "和 ${s.partnerName} 在一起 ${s.togetherSince?.let { Dates.daysTogether(it, LocalDate.now()) } ?: "—"}\u00A0天" else "還沒有配對",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-        }
-        item {
-            CuteCard {
-                MenuRow(Icons.Rounded.Badge, c.me, c.meSoft, "我的資料", "暱稱、生日、身高、血型…${s.partnerName} 也看得到") { open("profile") }
-                MenuRow(Icons.Rounded.FavoriteBorder, c.partner, c.partnerSoft, "${s.partnerName} 的資料與備註", "對方的資料，和只有你看得到的備註") { open("partner") }
-                MenuRow(Icons.Rounded.StickyNote2, c.peach, c.peach.copy(alpha = 0.25f), "備忘錄", "文字、照片、語音，可以放在桌面") { open("memos") }
-                MenuRow(Icons.Rounded.Pets, c.peach, c.butter.copy(alpha = 0.3f), "我們的寵物", petMenuText(s)) { open("pet") }
-                MenuRow(Icons.Rounded.AutoAwesome, c.lavender, c.fertileSoft, "星座運勢與御神籤", "今天的運勢、兩人速配、抽一支籤") { open("fortune") }
-                MenuRow(Icons.Rounded.WbSunny, c.butter, c.butter.copy(alpha = 0.3f), "天氣與外出建議", "兩邊的天氣、空氣品質，提醒 ${s.partnerName} 要注意什麼") { open("weather") }
-            }
-        }
-        item {
-            CuteCard {
-                MenuRow(Icons.Rounded.EmojiEmotions, c.butter, c.butter.copy(alpha = 0.25f), "心情紀錄", "設定今天的心情，看看這週") { open("mood") }
-                MenuRow(Icons.Rounded.Favorite, c.partner, c.partnerSoft, "紀念日", "生日、週年、里程碑提醒") { open("anniv") }
-                MenuRow(Icons.Rounded.WaterDrop, c.period, c.periodSoft, "經期", if (s.cycleVisible) "預測、排卵日、易孕期" else "尚未開始") { open("cycle") }
-                MenuRow(Icons.Rounded.History, c.lavender, c.fertileSoft, "歷史紀錄", "所有互動的時間軸") { open("history") }
-            }
-        }
-        item {
-            CuteCard {
-                MenuRow(Icons.Rounded.Shield, c.mint, MaterialTheme.colorScheme.secondaryContainer, "分享與隱私", if (s.mySharing?.paused == true) "暫停分享中" else "決定 ${s.partnerName} 能看到什麼") { open("privacy") }
-                MenuRow(Icons.Rounded.Lock, c.lavender, c.fertileSoft, "App 安全性", if (vm.container.lock.enabled) "已上鎖 · 指紋、臉部或密碼" else "用指紋、臉部或密碼鎖住小倆口") { open("security") }
-                MenuRow(Icons.Rounded.Notifications, c.peach, c.peach.copy(alpha = 0.25f), "通知設定", "通知列顯示 ${s.partnerName} 的狀態、想收到哪些通知") { open("notif") }
-                MenuRow(Icons.Rounded.Widgets, c.butter, c.butter.copy(alpha = 0.25f), "桌面小工具", "在桌面看在一起的天數、${s.partnerName} 的狀態、備忘錄") { open("widgets") }
-                if (!s.demo) {
-                    MenuRow(Icons.Rounded.Tune, c.me, c.meSoft, "權限與背景執行", "位置、通知、省電、自動記帳") { open("permissions") }
-                    MenuRow(
-                        Icons.Rounded.Cloud, c.sky, c.meSoft, "Supabase 與帳號",
-                        if (s.schemaOutdated) "資料庫需要更新，點這裡看怎麼做"
-                        else if (upgradeGains(s).isNotEmpty()) "可以再更新一次資料庫（${upgradeGains(s).joinToString("、") { it.first }}）"
-                        else "連線、邀請另一半、GIPHY 貼圖、改密碼、登出",
-                    ) { open("account") }
-                } else {
-                    MenuRow(Icons.Rounded.Science, c.lavender, c.fertileSoft, "示範控制台", "扮演 ${s.partnerName}，看看會跳出什麼通知") { open("demo") }
+            if (groups.isEmpty()) item {
+                CuteCard {
+                    Text("找不到符合的功能", style = MaterialTheme.typography.titleMedium)
+                    TidyText("可以換個關鍵字，或清除搜尋查看所有功能。", style = MaterialTheme.typography.bodyMedium)
+                    SoftButton("查看所有功能", small = true, onClick = ::closeSearch)
                 }
             }
-        }
-        item {
-            if (s.demo) SoftButton("離開示範模式", Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Logout) { scope.launch { vm.container.logout() } }
-            else if (s.paired) SoftButton("解除配對", Modifier.fillMaxWidth(), icon = Icons.Rounded.LinkOff) { confirmUnpair = true }
-        }
-        item {
-            Text(
-                "小倆口 ${tw.xiaoliangkou.app.BuildConfig.VERSION_NAME}（${tw.xiaoliangkou.app.BuildConfig.VERSION_CODE}）",
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+            groups.forEach { group ->
+                item(key = group.name) { MenuSection(group, open) }
+            }
+            if (!searching) item {
+                if (s.demo) SoftButton("離開示範模式", Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Logout) { scope.launch { vm.container.logout() } }
+                else if (s.paired) SoftButton("解除配對", Modifier.fillMaxWidth(), icon = Icons.Rounded.LinkOff) { confirmUnpair = true }
+            }
+            if (!searching) item {
+                Text(
+                    "小倆口 ${tw.xiaoliangkou.app.BuildConfig.VERSION_NAME}（${tw.xiaoliangkou.app.BuildConfig.VERSION_CODE}）",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
     }
     if (confirmUnpair) AlertDialog(

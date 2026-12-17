@@ -44,6 +44,12 @@ PAINTINGS = [
              (.42, .49, .492, .455, .453, .448, .48, .52), .069),
     Painting("cat_sleeping.webp", (.431, .555, .713, .765, .789, .812, .842, .89),
              (.34, .35, .351, .402, .401, .397, .427, .596), .060),
+    Painting("cat_crouch.webp", (.287, .401, .636, .693, .734, .781, .84, .89),
+             (.40, .35, .284, .26, .28, .33, .40, .42), .053),
+    Painting("cat_low.webp", (.338, .503, .741, .801, .843, .853, .87, .89),
+             (.485, .48, .471, .471, .472, .476, .48, .48), .061),
+    Painting("cat_lean.webp", (.23, .303, .556, .644, .695, .76, .82, .89),
+             (.47, .462, .459, .459, .459, .464, .469, .47), .071),
 ]
 
 
@@ -64,11 +70,18 @@ def texture_grid(painting, alpha):
     bands = np.arange(GRID + 1)
     feature_y = np.interp(bands, [0, *LEVELS, GRID], [0, *levels, 1])
     envelope_y = np.interp(bands, [0, LEVELS[0], LEVELS[-1], GRID], [0, top, bottom, 1])
-    # The feeding muzzle is only eight pixels above the baseline. Matching it
-    # exactly to a seated chin would stretch those pixels across the entire
-    # seated chest. Give every band half its natural share of the coat's height.
-    y_coords = .5 * feature_y + .5 * envelope_y
+    # Track the brow, eyes and muzzle as a unit. A cat can lower its head
+    # behind its front feet without the distance from its eyes to its nose
+    # suddenly changing. Leave a little slack for the chest below the chin.
+    eye = levels[2]
+    face_y = np.interp(bands, [0, 2, 8, 12, 15, 30, GRID],
+                       [0, top, eye - .092, eye, min(eye + .094, bottom - .026), bottom, 1])
+    y_coords = .88 * face_y + .06 * (feature_y + envelope_y)
+    # Following the tip of a turning nose row by row would shear the eyes
+    # diagonally. Let the cheeks turn with the skull, then ease into the back.
     centers = np.interp(y_coords, levels, painting.centers)
+    cheeks = np.exp(-((y_coords - eye) / .164) ** 4)
+    centers += (painting.centers[2] - centers) * cheeks
     rows = np.zeros((GRID + 1, GRID + 1, 2), dtype=float)
     for row, y in enumerate(y_coords):
         # Soft vertical sampling suppresses isolated whiskers/fur without losing

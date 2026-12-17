@@ -55,7 +55,7 @@ private val LightCute = CuteColors(
     lavender = Color(0xFFB9A6FF), sky = Color(0xFF8EC9FF),
     period = Color(0xFFE5506A), periodSoft = Color(0xFFFFE0E6), fertile = Color(0xFF8B6BE0), fertileSoft = Color(0xFFEDE6FF),
     ovulation = Color(0xFF5B3CC4), safe = Color(0xFF3DB39A),
-    good = Color(0xFF34B27B), bad = Color(0xFFE5484D), card = Color(0xFFFFFFFF), muted = Color(0xFF9A7C8A),
+    good = Color(0xFF14795F), bad = Color(0xFFB83342), card = Color(0xFFFFFFFF), muted = Color(0xFF83636F),
 )
 
 private val DarkCute = CuteColors(
@@ -70,18 +70,18 @@ private val DarkCute = CuteColors(
 val LocalCute = staticCompositionLocalOf { LightCute }
 
 private val LightScheme = lightColorScheme(
-    primary = Color(0xFFFF6F96), onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE0E9), onPrimaryContainer = Color(0xFF5A1A30),
-    secondary = Color(0xFF3FB89C), onSecondary = Color.White,
+    primary = Color(0xFFB53C60), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE3E9), onPrimaryContainer = Color(0xFF5A1A30),
+    secondary = Color(0xFF147663), onSecondary = Color.White,
     secondaryContainer = Color(0xFFD8F5EC), onSecondaryContainer = Color(0xFF0E4A3C),
-    tertiary = Color(0xFF8E78EC), onTertiary = Color.White,
+    tertiary = Color(0xFF7253BF), onTertiary = Color.White,
     tertiaryContainer = Color(0xFFECE6FF), onTertiaryContainer = Color(0xFF2F2163),
-    background = Color(0xFFFFF6F8), onBackground = Color(0xFF4A2B39),
-    surface = Color(0xFFFFF6F8), onSurface = Color(0xFF4A2B39),
-    surfaceVariant = Color(0xFFFCEAF0), onSurfaceVariant = Color(0xFF8C6B7A),
+    background = Color(0xFFFFF8F6), onBackground = Color(0xFF402935),
+    surface = Color(0xFFFFF8F6), onSurface = Color(0xFF402935),
+    surfaceVariant = Color(0xFFF9EBEC), onSurfaceVariant = Color(0xFF785F6B),
     surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFFBFC),
-    outline = Color(0xFFEFC9D6), outlineVariant = Color(0xFFF6DEE6),
-    error = Color(0xFFE5484D),
+    outline = Color(0xFFD9B5C0), outlineVariant = Color(0xFFF2DEE2),
+    error = Color(0xFFB83342),
 )
 
 private val DarkScheme = darkColorScheme(

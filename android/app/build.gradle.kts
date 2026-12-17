@@ -6,6 +6,10 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+// Keep the regular release identity by default. For installations without the
+// original signing key, -PsideBySide=true installs a separate trial copy.
+val sideBySide = providers.gradleProperty("sideBySide").orNull == "true"
+
 android {
     namespace = "tw.xiaoliangkou.app"
     compileSdk = 35
@@ -14,12 +18,13 @@ android {
         applicationId = "tw.xiaoliangkou.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.5.2"
+        versionCode = 30
+        versionName = "0.6.0"
     }
 
     buildTypes {
         release {
+            if (sideBySide) applicationIdSuffix = ".studio"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -27,6 +32,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+    if (sideBySide) sourceSets.getByName("release").res.srcDir("src/sideBySide/res")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -64,6 +64,7 @@ import tw.xiaoliangkou.app.service.ShareService
 import tw.xiaoliangkou.app.ui.BiometricAuth
 import tw.xiaoliangkou.app.ui.SystemBiometrics
 import tw.xiaoliangkou.app.ui.components.stickerImageLoader
+import tw.xiaoliangkou.app.ui.components.trimPetImages
 import tw.xiaoliangkou.app.widget.MemoWidget
 import tw.xiaoliangkou.app.widget.MemoWidgetSnapshot
 import tw.xiaoliangkou.app.widget.WidgetSnapshot
@@ -88,7 +89,10 @@ open class XlkApp : Application() {
     // 畫面收起來、系統記憶體不夠：下載過的貼圖檔不用留著（背景服務讓 App 一直活著，不要一直佔著記憶體），回來再載
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) giphyMediaCache.clear()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            giphyMediaCache.clear()
+            trimPetImages()
+        }
     }
 }
 

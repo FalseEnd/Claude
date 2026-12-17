@@ -53,4 +53,76 @@
         <item>@drawable/dog_meal_beagle</item>
         <item>@drawable/dog_meal_doodle</item>
     </array>
+    <array name="dog_bow">
+        <item>@drawable/dog_bow_shiba</item>
+        <item>@drawable/dog_bow_dachshund</item>
+        <item>@drawable/dog_bow_corgi</item>
+        <item>@drawable/dog_bow_golden</item>
+        <item>@drawable/dog_bow_labrador</item>
+        <item>@drawable/dog_bow_pomeranian</item>
+        <item>@drawable/dog_bow_poodle</item>
+        <item>@drawable/dog_bow_frenchie</item>
+        <item>@drawable/dog_bow_husky</item>
+        <item>@drawable/dog_bow_formosan</item>
+        <item>@drawable/dog_bow_chihuahua</item>
+        <item>@drawable/dog_bow_border</item>
+        <item>@drawable/dog_bow_maltese</item>
+        <item>@drawable/dog_bow_schnauzer</item>
+        <item>@drawable/dog_bow_beagle</item>
+        <item>@drawable/dog_bow_doodle</item>
+    </array>
+    <array name="dog_bound">
+        <item>@drawable/dog_bound_shiba</item>
+        <item>@drawable/dog_bound_dachshund</item>
+        <item>@drawable/dog_bound_corgi</item>
+        <item>@drawable/dog_bound_golden</item>
+        <item>@drawable/dog_bound_labrador</item>
+        <item>@drawable/dog_bound_pomeranian</item>
+        <item>@drawable/dog_bound_poodle</item>
+        <item>@drawable/dog_bound_frenchie</item>
+        <item>@drawable/dog_bound_husky</item>
+        <item>@drawable/dog_bound_formosan</item>
+        <item>@drawable/dog_bound_chihuahua</item>
+        <item>@drawable/dog_bound_border</item>
+        <item>@drawable/dog_bound_maltese</item>
+        <item>@drawable/dog_bound_schnauzer</item>
+        <item>@drawable/dog_bound_beagle</item>
+        <item>@drawable/dog_bound_doodle</item>
+    </array>
+    <array name="dog_leap">
+        <item>@drawable/dog_leap_shiba</item>
+        <item>@drawable/dog_leap_dachshund</item>
+        <item>@drawable/dog_leap_corgi</item>
+        <item>@drawable/dog_leap_golden</item>
+        <item>@drawable/dog_leap_labrador</item>
+        <item>@drawable/dog_leap_pomeranian</item>
+        <item>@drawable/dog_leap_poodle</item>
+        <item>@drawable/dog_leap_frenchie</item>
+        <item>@drawable/dog_leap_husky</item>
+        <item>@drawable/dog_leap_formosan</item>
+        <item>@drawable/dog_leap_chihuahua</item>
+        <item>@drawable/dog_leap_border</item>
+        <item>@drawable/dog_leap_maltese</item>
+        <item>@drawable/dog_leap_schnauzer</item>
+        <item>@drawable/dog_leap_beagle</item>
+        <item>@drawable/dog_leap_doodle</item>
+    </array>
+    <array name="dog_extend">
+        <item>@drawable/dog_extend_shiba</item>
+        <item>@drawable/dog_extend_dachshund</item>
+        <item>@drawable/dog_extend_corgi</item>
+        <item>@drawable/dog_extend_golden</item>
+        <item>@drawable/dog_extend_labrador</item>
+        <item>@drawable/dog_extend_pomeranian</item>
+        <item>@drawable/dog_extend_poodle</item>
+        <item>@drawable/dog_extend_frenchie</item>
+        <item>@drawable/dog_extend_husky</item>
+        <item>@drawable/dog_extend_formosan</item>
+        <item>@drawable/dog_extend_chihuahua</item>
+        <item>@drawable/dog_extend_border</item>
+        <item>@drawable/dog_extend_maltese</item>
+        <item>@drawable/dog_extend_schnauzer</item>
+        <item>@drawable/dog_extend_beagle</item>
+        <item>@drawable/dog_extend_doodle</item>
+    </array>
 </resources>

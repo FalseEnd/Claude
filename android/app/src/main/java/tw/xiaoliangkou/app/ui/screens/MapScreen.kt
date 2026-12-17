@@ -267,7 +267,9 @@ fun MapScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, searche
     }
 
     // 不用 LazyColumn：地圖捲出畫面時才不會被拆掉重建（位置會跑掉）
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val scroll = rememberScrollState()
+    OnTabReselected("map") { scroll.animateScrollTo(0) }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenHeader("地圖")
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(30.dp)).background(MaterialTheme.colorScheme.surfaceVariant).testTag("map")) {

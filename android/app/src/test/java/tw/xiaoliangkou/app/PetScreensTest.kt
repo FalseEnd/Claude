@@ -14,9 +14,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -26,8 +29,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -53,16 +61,17 @@ import tw.xiaoliangkou.app.data.DemoRepository
 import tw.xiaoliangkou.app.data.PetDto
 import tw.xiaoliangkou.app.data.PetEvent
 import tw.xiaoliangkou.app.data.PetResponse
+import tw.xiaoliangkou.app.data.PetResult
 import tw.xiaoliangkou.app.data.PetToday
 import tw.xiaoliangkou.app.data.RemoteRepository
 import tw.xiaoliangkou.app.ui.AppViewModel
 import tw.xiaoliangkou.app.ui.components.CatFace
 import tw.xiaoliangkou.app.ui.components.PetCat
 import tw.xiaoliangkou.app.ui.screens.HomePetCard
+import tw.xiaoliangkou.app.ui.screens.HomeScreen
 import tw.xiaoliangkou.app.ui.screens.LocalPetClock
 import tw.xiaoliangkou.app.ui.screens.PetScreen
 import tw.xiaoliangkou.app.ui.theme.XlkTheme
-import java.time.Instant
 
 /**
  * 一起養的小貓：毛色、長大、表情、照顧的樣子，首頁的卡片、牠的房間（白天、晚上）、領養。
@@ -204,6 +213,90 @@ class PetScreensTest {
         sees("睡著了").assertExists()
     }
 
+    @Config(qualifiers = "zh-rTW-w360dp-h720dp-xhdpi")
+    @Test fun smallPhoneKeepsActionsAndPickerReachableAndBackClosesTheTrayFirst() {
+        var exited = false
+        show(afternoon) { PetScreen(demo.state.value, vm, back = { exited = true }, open = {}) }
+        compose.onNodeWithText("梳毛").assertIsDisplayed()
+        compose.onNodeWithText("餵食").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("罐罐").assertIsDisplayed()
+        compose.onNodeWithText("陪玩").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("毛線球").assertIsDisplayed()
+        compose.onNodeWithText("罐罐").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("毛線球").assertDoesNotExist()
+        assertFalse(exited)
+        compose.onNodeWithContentDescription("返回").performClick()
+        assertTrue(exited)
+    }
+
+    @Config(qualifiers = "zh-rTW-w360dp-h720dp-xhdpi")
+    @Test fun oneHorizontalStrokeIsOnePetAndScrollingDoesNotPet() {
+        setRepo(demo)
+        val before = demo.state.value.pet!!.today.pets
+        show(afternoon) { PetScreen(demo.state.collectAsStateValue(), vm, {}, {}) }
+        val room = compose.onNodeWithContentDescription("摸摸麻糬")
+        room.performTouchInput { swipeLeft() }
+        idleUntil { demo.state.value.pet!!.today.pets > before && !vm.busy }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(before + 1, demo.state.value.pet!!.today.pets)
+        room.performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(700)
+        assertEquals(before + 1, demo.state.value.pet!!.today.pets)
+    }
+
+    @Test fun lateDogResponseCannotPutAPropOrMessageInTheCatRoom() {
+        val response = CompletableDeferred<Unit>()
+        var calls = 0
+        setRepo(object : CoupleRepository by demo {
+            override suspend fun petAction(action: String, item: String?, species: Pet.Species): PetResult {
+                calls++
+                response.await()
+                return demo.petAction(action, item, species)
+            }
+        })
+        show(afternoon) { PetScreen(demo.state.collectAsStateValue(), vm, {}, {}, Pet.Species.DOG) }
+        compose.onNodeWithText("陪玩").performClick()
+        compose.onNodeWithText("散步").performClick()
+        idleUntil { calls > 0 }
+        compose.onNodeWithText("摸摸").assertIsNotEnabled()
+        compose.onNodeWithText("麻糬（貓咪）").performClick()
+        response.complete(Unit)
+        idleUntil { !vm.busy }
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("麻糬（貓咪）").assertIsSelected()
+        assertFalse(has("出去散步囉"))
+        assertEquals(1, calls)
+        assertEquals("walk", demo.state.value.dog!!.events.first { it.action == "play" }.item)
+    }
+
+    @Config(qualifiers = "zh-rTW-w320dp-h600dp-xhdpi", fontScale = 1.35f)
+    @Test fun compactPickerShowsChoicesWithoutLosingTheAnimal() {
+        show(afternoon) { PetScreen(demo.state.value, vm, {}, {}) }
+        compose.onNodeWithText("陪玩").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("雷射筆").assertIsDisplayed()
+        compose.onNodeWithText("餵食").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("小魚乾").assertIsDisplayed()
+        val room = compose.onNodeWithContentDescription("摸摸麻糬").fetchSemanticsNode()
+        assertTrue(room.boundsInRoot.height >= room.size.height * .70f)
+        compose.onNodeWithContentDescription("收起選單").performClick()
+        compose.onNodeWithText("洗澡").assertIsDisplayed()
+    }
+
+    @Test fun homeShortcutOpensTheDogWhenTheyOnlyHaveADog() {
+        val s = demo.state.value
+        val routes = mutableListOf<String>()
+        show(afternoon) {
+            HomeScreen(s.copy(pet = s.pet!!.copy(pet = null)), vm, open = { routes += it }, sheet = {})
+        }
+        compose.onNodeWithText("寵物").performClick()
+        assertEquals(listOf("pet/dog"), routes)
+    }
+
     @Test fun feedingTheCat() {
         setRepo(demo)
         val before = demo.state.value.pet!!
@@ -246,6 +339,45 @@ class PetScreensTest {
     @Test fun nothingBeforePairing() {
         show(afternoon) { HomePetCard(state().copy(couple = null, partner = null), vm, open = {}) }
         assertFalse(has("麻糬"))
+    }
+
+    @Config(qualifiers = "zh-rTW-w360dp-h720dp-xhdpi")
+    @Test fun previewAndSwitchingSpeciesKeepBothDraftsWithoutChangingThePets() {
+        setRepo(demo)
+        val empty = demo.state.value.let { it.copy(pet = it.pet!!.copy(pet = null), dog = it.dog!!.copy(pet = null)) }
+        val pets = demo.state.value.pet
+        val dog = demo.state.value.dog
+        show(afternoon) { PetScreen(empty, vm, {}, {}) }
+        compose.onNodeWithText("全部 15 種").performClick()
+        compose.onNodeWithText("布偶貓").performScrollTo().performClick()
+        compose.onNodeWithText("收起").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("布偶貓").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("幫牠取名字").performScrollTo().performTextInput("湯圓")
+        compose.onNodeWithText("狗狗・還沒領養").performClick()
+        compose.onNodeWithText("柯基").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("柯基").assertIsSelected()
+        compose.onNodeWithText("試玩").performScrollTo().assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("試玩").performClick()
+        // Dispatch the Android tap before ticking the paused Compose frame clock.
+        ShadowLooper.idleMainLooper()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("試玩").assertDoesNotExist()
+        compose.onNodeWithContentDescription("柯基，追著球跑").assertIsDisplayed()
+        compose.onNodeWithText("貓咪・還沒領養").performClick()
+        ShadowLooper.idleMainLooper()
+        compose.mainClock.autoAdvance = true
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("湯圓").assertExists()
+        compose.onNodeWithText("布偶貓").assertIsSelected()
+        compose.onNodeWithText("狗狗・還沒領養").performClick()
+        compose.onNodeWithText("柯基").assertIsSelected()
+        compose.onNodeWithText("試玩").assertExists()
+        assertEquals(pets, demo.state.value.pet)
+        assertEquals(dog, demo.state.value.dog)
     }
 
     @Test fun adopting() {

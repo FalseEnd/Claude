@@ -125,7 +125,8 @@ fun CalendarScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit, ju
         selected = d; month = YearMonth.from(d)
         onJumped()
     }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(state = rememberTabListState("calendar"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             ScreenHeader("日曆") { CuteButton("約會", icon = Icons.Rounded.Add, small = true) { sheet(SheetSpec.EventEdit(null, selected)) } }
         }

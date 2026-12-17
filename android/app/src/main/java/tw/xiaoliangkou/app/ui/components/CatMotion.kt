@@ -45,6 +45,7 @@ internal data class CatPose(
     val toolStroke: Float = 0f,
     val toyX: Float = 0f,
     val drawingBlend: Float = 0f,
+    val extension: Float = 0f,
     val faceRight: Boolean = false,
     val stride: Float = 0f,
     val kick: Float = 0f,
@@ -141,7 +142,9 @@ private fun pouncingPose(time: Float): CatPose {
     val landing = time.hold(.425f, .48f, .51f, .66f)
     val lean = time.hold(.17f, .35f, .52f, .77f)
     return CatPose(
-        drawingBlend = time.hold(.13f, .30f, .46f, .73f),
+        // Shift onto the front feet before pushing off, then cushion the landing.
+        drawingBlend = time.hold(.015f, .21f, .54f, .79f),
+        extension = time.hold(.218f, .31f, .405f, .49f),
         faceRight = true,
         stride = launch - 1.86f * reach - .5f * landing,
         kick = 1.30f * jump - .73f * landing,
@@ -177,7 +180,7 @@ private fun chasingPose(time: Float): CatPose {
     val watch = (target - travel).coerceIn(-.22f, .22f)
     val brake = time.hold(.29f, .38f, .43f, .50f) + time.hold(.77f, .84f, .86f, .95f)
     return CatPose(
-        drawingBlend = time.hold(.045f, .20f, .77f, .97f) * (1f - pivot),
+        drawingBlend = time.hold(.015f, .15f, .81f, .977f) * (1f - .50f * pivot),
         faceRight = time < turnTime,
         stride = moving * stride,
         kick = moving * hind,

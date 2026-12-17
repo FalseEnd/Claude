@@ -11,42 +11,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import tw.xiaoliangkou.app.R
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import tw.xiaoliangkou.app.core.Pet
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlin.random.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
+import kotlinx.coroutines.delay
+import tw.xiaoliangkou.app.core.Pet
 
 /** 小貓的心情，也用來決定身邊的心情小插圖。 */
 enum class CatFace { OK, HAPPY, HUNGRY, SAD, DIRTY, SLEEPING, EATING, PURRING, PLAYING }
@@ -69,7 +59,7 @@ fun catFaceFor(prop: String?): CatFace? = when (prop) {
 }
 
 /**
- * 十五種毛色都使用透明底手繪插畫，依坐姿、進食、理毛和睡眠切換。
+ * 十五種毛色都使用透明底手繪插畫，依坐姿、伏低、蹬跳、進食、理毛和睡眠切換。
  * 4 × 4 圖集的前十五格依 [Pet.coats] 排列；每格保留透明邊，縮放時不會露出鄰格。
  * 長大、照顧道具和心情提示疊在插圖周圍；[animated] 為 false 時，品種清單完全靜止。
  */
@@ -81,10 +71,17 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
     val base = if (!animated && face == CatFace.SLEEPING && prop == null) CatDrawing.SLEEPING else CatDrawing.SITTING
     val cat = remember(resources, cell, base) { PaintedCat(base, resources, cell) }
     if (!animated) {
+        val frames = listOf(cat)
         Canvas(modifier.semantics { contentDescription = "${Pet.coat(coat).label}，${face.description()}" }) {
-            drawPet(cat, null, null, 0f, stage, face, prop, CatPose(), .25f, 0f)
+            drawPet(frames, null, 0f, stage, face, prop, CatPose(), .25f, 0f)
         }
         return
+    }
+    LaunchedEffect(resources, cell, autonomous) {
+        if (autonomous) {
+            delay(250)
+            CatBitmaps.warm(resources, cell)
+        }
     }
     var idle by remember(coat, prop, bounce, face, autonomous) { mutableStateOf(CatMotion.REST) }
     var nextIdle by remember(coat) { mutableStateOf(CatMotion.GROOM) }
@@ -96,41 +93,30 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
         }
     }
     val motion = if (prop == null) idle else CatMotion.forProp(prop)
-    val request by rememberUpdatedState(PetAction(motion, prop, bounce, sleeping = face == CatFace.SLEEPING && prop == null))
-    val finish by rememberUpdatedState { action: PetAction ->
+    val request = PetAction(motion, prop, bounce, sleeping = face == CatFace.SLEEPING && prop == null)
+    val touch = LocalFurStroke.current
+    val displayed = rememberPerformance<PetAction, PetPlayback>(
+        identity = cell, request = request,
+        create = { next, previous ->
+            PetPlayback(next, initiallyAsleep = previous == null && next.sleeping, startX = previous?.plantedX ?: 0f, stroke = touch)
+        },
+    ) { action ->
         if (action.prop != null) onActionFinished(action.sequence)
         else if (action.motion != CatMotion.REST) idle = CatMotion.REST
     }
-    var playing by remember(cell) { mutableStateOf(PetPlayback(request, initiallyAsleep = request.sleeping)) }
-    LaunchedEffect(cell) {
-        while (true) {
-            val current = playing
-            coroutineScope {
-                val animation = launch {
-                    current.run()
-                    if (current.action == request) finish(current.action)
-                }
-                snapshotFlow { request }.first { it != current.action }
-                animation.cancelAndJoin()
-            }
-            // Requests arriving during this one landing replace the queued gesture. They
-            // cannot cancel and restart the landing, even if the same toy is tapped repeatedly.
-            current.release()
-            playing = PetPlayback(request, startX = current.plantedX)
-        }
-    }
-    val displayed = playing
     val action = displayed.action
-    val actionDrawing = when {
-        action.sleeping -> CatDrawing.SLEEPING
-        action.motion == CatMotion.EAT -> CatDrawing.EATING
-        action.motion == CatMotion.GROOM -> CatDrawing.GROOMING
-        action.motion in playMotions -> CatDrawing.PLAYING
-        else -> null
-    }
-    val hand = if (action.prop == "pet") ImageBitmap.imageResource(R.drawable.petting_hand) else null
-    val actionCat = remember(resources, cell, actionDrawing) {
-        actionDrawing?.let { PaintedCat(it, resources, cell) }
+    TrackReaction(action.prop, action.sequence, displayed.progress.asState())
+    val tool = rememberCareTool(action.prop)
+    val frames = remember(cat, action.motion, action.sleeping) {
+        val poses = when {
+            action.sleeping -> listOf(CatDrawing.SLEEPING)
+            action.motion == CatMotion.EAT -> listOf(CatDrawing.LEANING, CatDrawing.LOW, CatDrawing.EATING)
+            action.motion == CatMotion.GROOM -> listOf(CatDrawing.GROOMING)
+            action.motion == CatMotion.WAND -> listOf(CatDrawing.LEANING, CatDrawing.LOW, CatDrawing.CROUCHING, CatDrawing.PLAYING)
+            action.motion == CatMotion.LASER || action.motion == CatMotion.YARN -> listOf(CatDrawing.LEANING, CatDrawing.LOW, CatDrawing.CROUCHING)
+            else -> emptyList()
+        }
+        listOf(cat) + poses.map { PaintedCat(it, resources, cell) }
     }
     val description = if (motion == CatMotion.REST) face.description() else motion.description
     val transition = rememberInfiniteTransition(label = "illustratedPet")
@@ -150,17 +136,22 @@ fun PetCat(coat: String, stage: Int, face: CatFace, modifier: Modifier = Modifie
             if (closure > 0f) pose = pose.copy(eyesClosed = closure)
         }
         val blend = if (action.sleeping) t * strength else pose.drawingBlend
-        val visibleFace = if (action.sleeping) CatFace.SLEEPING else catFaceFor(action.prop) ?: face
+        val visibleFace = when {
+            action.sleeping -> CatFace.SLEEPING
+            action.prop != null -> catFaceFor(action.prop) ?: CatFace.OK
+            request != action -> CatFace.OK
+            else -> face
+        }
         val propAlpha = minOf(t / .08f, (1f - t) / .09f, 1f) * strength
-        drawPet(cat, actionCat, hand, blend, stage, visibleFace, action.prop, pose, breathe,
-            if (atRest) breathe else t, propAlpha, anchorX = displayed.anchorX)
+        clipRect(top = -size.height * .20f, bottom = size.height * 1.10f) {
+            drawPet(frames, tool, blend, stage, visibleFace, action.prop, pose, breathe,
+                if (atRest) breathe else t, propAlpha, anchorX = displayed.anchorX, touch = touch)
+        }
 
     }
 }
 
 internal const val MOTION_MS = 3200
-
-private val playMotions = setOf(CatMotion.WAND, CatMotion.LASER, CatMotion.YARN)
 
 internal fun CatFace.description() = when (this) {
     CatFace.OK -> "乖乖坐著"
@@ -178,8 +169,8 @@ internal val INK = Color(0xFF725345)
 internal val STAGE_SCALE = floatArrayOf(0.70f, 0.79f, 0.87f, 0.95f, 1f)
 
 /** 圖集只決定毛色，照顧行為仍由原本的 app 狀態驅動。 */
-private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: ImageBitmap?, blend: Float, stage: Int, face: CatFace,
-    prop: String?, pose: CatPose, breathe: Float, fast: Float, propAlpha: Float = 1f, anchorX: Float = 0f) {
+private fun DrawScope.drawPet(frames: List<PaintedCat>, tool: ImageBitmap?, blend: Float, stage: Int, face: CatFace,
+    prop: String?, pose: CatPose, breathe: Float, fast: Float, propAlpha: Float = 1f, anchorX: Float = 0f, touch: FurStroke? = null) {
     val st = stage.coerceIn(0, 4)
     val side = minOf(size.height, size.width) * STAGE_SCALE[st]
     val cx = size.width / 2 + anchorX * side
@@ -190,8 +181,8 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
     val left = cx - side / 2
     val r = side * .23f
     val c = Offset(left + side * .453f, top + side * .36f)
-    val sleeping = cat.drawing == CatDrawing.SLEEPING
-    val sleepAmount = if (sleeping) 1f else if (actionCat?.drawing == CatDrawing.SLEEPING) blend else 0f
+    val sleeping = frames.first().drawing == CatDrawing.SLEEPING
+    val sleepAmount = if (sleeping) 1f else if (frames.last().drawing == CatDrawing.SLEEPING) blend else 0f
     val shadowWidth = side * (.53f + .18f * sleepAmount) * (1f - pose.lift)
     val shadowCenter = cx + pose.x * side
     drawOval(Color(0x167C5A49), Offset(shadowCenter - shadowWidth / 2, floor - side * .038f),
@@ -202,14 +193,24 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
     translate(left = pose.x * side) {
         rotate(pose.tilt, pivot) {
             scale(1f + breath * .004f + squash * .22f, 1f + breath * .009f - squash, pivot) {
-                // Only one coat texture is painted. Its geometry follows the same
-                // silhouette on both sides of the change of view.
-                if (actionCat != null && blend >= .5f) {
-                    actionCat.draw(this, left, top, side, pose, cat, 1f - blend)
+                // First lower the shoulders and turn. Full extension is timed separately
+                // to takeoff. Exactly one texture follows the interpolated joints.
+                // Halfway is always the front-facing low pose. The head can pass
+                // through the leaning pose before the cat picks a direction.
+                val position = if (frames.getOrNull(1)?.drawing == CatDrawing.LEANING) {
+                    (2f * blend + minOf(2f * blend, 1f) + pose.extension)
+                        .coerceIn(0f, frames.lastIndex.toFloat())
+                } else blend
+                val index = position.toInt()
+                val mix = position - index
+                val from = frames[index]
+                val to = frames.getOrNull(index + 1)
+                if (to != null && mix >= .5f) {
+                    to.draw(this, left, top, side, pose, from, 1f - mix)
                 } else {
-                    cat.draw(this, left, top, side, pose, actionCat, blend)
+                    from.draw(this, left, top, side, pose, to, mix)
                 }
-                if (!sleeping && blend < .32f) withOpacity(1f - blend / .32f) {
+                if (!sleeping && position < .32f) withOpacity(1f - position / .32f) {
                     val head = c + Offset(side * (pose.headX + .18f * pose.headRoll), side * pose.headY)
                     // 非坐姿時項圈會藏在下巴和胸毛後。
                     accessories(head, r, st, top + side * (.515f + pose.headY * .60f), side * .49f)
@@ -223,30 +224,31 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
             "kibble", "can", "fish" -> {
                 val mouth = CatDrawing.EATING.mouth
                 val dishSize = r * .74f
-                bowl(prop, Offset(left + side * mouth.x, top + side * mouth.y + dishSize * .42f), dishSize, pose.jaw)
+                serveFood(prop, tool, Offset(left + side * mouth.x, top + side * mouth.y + dishSize * .42f), dishSize, pose.jaw)
             }
-            "wand" -> wand(c, r * .85f, fast, size.width,
-                Offset((cx + (pose.toyX + .30f) * side).coerceAtMost(size.width - .05f * side), top + jump + side * .27f))
+            "wand" -> {
+                // Sweep the feathers down to the extended paw and away from the eyes.
+                val x = (cx + (pose.toyX + .40f) * side).coerceAtMost(size.width - .05f * side)
+                val y = top + jump + side * (.277f + .076f * pose.extension)
+                wand(c, r * .85f, fast, size.width, Offset(x, y))
+            }
             "yarn" -> {
                 val turns = (pose.toyX + .40f) * side / (2f * PI.toFloat() * .32f * r)
-                yarn(Offset(cx + pose.toyX * side, floor - r * .25f), r, turns)
+                tool?.let { rollingYarn(it, Offset(cx + pose.toyX * side, floor - r * .25f), .32f * r, turns) }
             }
-            "pet" -> hand?.let {
-                val stroke = (1f - cos(fast * 4f * PI).toFloat()) / 2f
+            "pet" -> tool?.let {
+                val auto = (1f - cos(fast * 4f * PI).toFloat()) / 2f
+                val stroke = touch?.fraction(auto) ?: auto
                 val contact = minOf(fast / .11f, (1f - fast) / .13f).coerceIn(0f, 1f)
                 val fingertip = Offset(left + side * (.40f + .16f * stroke + pose.headX + pose.x),
                     top + side * (.207f + .085f * stroke + pose.headY - .18f * (1f - contact)))
-                val width = side * .48f
-                val height = width * it.height / it.width
-                rotate(-5f + stroke * 9f, fingertip) {
-                    drawImage(it, dstOffset = IntOffset((fingertip.x - width * .06f).toInt(),
-                        (fingertip.y - height * .94f).toInt()), dstSize = IntSize(width.toInt().coerceAtLeast(1),
-                        height.toInt().coerceAtLeast(1)), alpha = contact, filterQuality = FilterQuality.High)
-                }
+                pettingHand(it, fingertip, side * .48f, stroke, contact)
             }
             "bath" -> bubbles(c + Offset(pose.headX * side, pose.headY * side), r, fast, floor)
-            "brush" -> brush(Offset(cx + side * (.108f + pose.toolStroke * .09f),
-                top + side * (.41f + pose.toolStroke * .22f)), r, fast)
+            "brush" -> tool?.let {
+                groomingBrush(it, Offset(cx + side * (.108f + pose.toolStroke * .09f),
+                    top + side * (.41f + pose.toolStroke * .22f)), r * .81f, pose.toolStroke)
+            }
         }
     }
     if (face == CatFace.SLEEPING) {
@@ -257,7 +259,7 @@ private fun DrawScope.drawPet(cat: PaintedCat, actionCat: PaintedCat?, hand: Ima
 }
 
 /** 淡出整組道具，避免泡泡或手掌在切換互動時突然消失。 */
-private inline fun DrawScope.withOpacity(opacity: Float, draw: DrawScope.() -> Unit) {
+internal inline fun DrawScope.withOpacity(opacity: Float, draw: DrawScope.() -> Unit) {
     if (opacity <= 0f) return
     if (opacity >= 1f) {
         draw()
@@ -505,37 +507,6 @@ private fun DrawScope.laserDot(at: Offset, r: Float) = propAt(at, r) {
     drawCircle(Color(0xFFFFDDD0), .022f, Offset(-.009f, -.009f))
 }
 
-private fun DrawScope.yarn(at: Offset, r: Float, fast: Float) = propAt(at, r * .32f) {
-    val string = Path().apply {
-        moveTo(.38f, .74f)
-        cubicTo(1.08f, 1.34f, 1.27f, .58f, 1.77f, .76f)
-        quadraticTo(2.15f, .92f, 2.42f, .81f)
-    }
-    drawOval(Color(0x36745D54), Offset(-1.02f, .73f), Size(2.13f, .40f))
-    drawPath(string, Color(0xFF9B7E9B), style = Stroke(.09f, cap = StrokeCap.Round))
-    drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(
-        listOf(Color(0xFFE5D1DC), Color(0xFFC4A4BF), Color(0xFF9F819F)), Offset(-.38f, -.52f), 1.68f), 1f, Offset.Zero)
-    rotate(fast * 360f, Offset.Zero) {
-        for (i in -2..2) {
-            val offset = i * .19f
-            val yarn = Path().apply {
-                moveTo(-.80f + offset * .17f, -.38f + offset)
-                quadraticTo(-.23f + offset * .22f, -.035f + offset, .33f + offset, .76f - offset * .25f)
-            }
-            drawPath(yarn, Color(0xCC9D809E), style = Stroke(.071f, cap = StrokeCap.Round))
-            drawPath(yarn, Color(0xACF2DDE4), style = Stroke(.027f, cap = StrokeCap.Round))
-        }
-        for (i in 0..2) {
-            val offset = i * .19f
-            val winding = Path().apply {
-                moveTo(-.36f + offset, -.85f)
-                quadraticTo(.13f + offset, -.74f, .73f + offset * .3f, -.14f + offset)
-            }
-            drawPath(winding, Color(0xBC9D809E), style = Stroke(.061f, cap = StrokeCap.Round))
-        }
-    }
-}
-
 internal fun DrawScope.bubbles(c: Offset, r: Float, fast: Float, floor: Float) {
     // Foam gathers between the ears. Airborne bubbles fade in at the fur and out near the ceiling.
     propAt(c, r) {
@@ -562,25 +533,6 @@ internal fun DrawScope.bubbles(c: Offset, r: Float, fast: Float, floor: Float) {
     }
 }
 
-internal fun DrawScope.brush(at: Offset, r: Float, fast: Float) = propAt(at, r) {
-    rotate(-24f + 7f * sin(fast * 2 * PI).toFloat(), Offset.Zero) {
-        // The tips meet the coat at the origin; the handle lifts away from it.
-        drawLine(Color(0xFFA57D60), Offset(.03f, -.17f), Offset(.56f, -.22f), .125f, StrokeCap.Round)
-        drawLine(Color(0xFFF1CBA2), Offset(.12f, -.197f), Offset(.525f, -.235f), .037f, StrokeCap.Round)
-        for (i in 0..6) {
-            val x = -.215f + i * .063f
-            val end = -.012f - abs(x + .03f) * .12f
-            drawLine(Color(0xFF886E65), Offset(x, -.15f), Offset(x - .023f, end), .032f, StrokeCap.Round)
-        }
-        drawOval(Color(0xFFAA8171), Offset(-.293f, -.303f), Size(.56f, .226f))
-        drawOval(androidx.compose.ui.graphics.Brush.verticalGradient(
-            listOf(Color(0xFFF1CBAE), Color(0xFFCB987D)), -.353f, -.115f),
-            Offset(-.302f, -.354f), Size(.575f, .24f))
-        drawArc(Color(0xFFF8DDC1), 208f, 81f, false, Offset(-.246f, -.318f), Size(.435f, .145f), style = Stroke(.021f, cap = StrokeCap.Round))
-    }
-}
-
-/** 睡覺時飄起來的 Z */
 internal fun DrawScope.zzz(at: Offset, r: Float, phase: Float) {
     for (i in 0 until 3) {
         val p = (phase + i / 3f) % 1f

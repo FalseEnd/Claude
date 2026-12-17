@@ -23,7 +23,7 @@ internal object PoseMorph {
 
     @Synchronized
     fun between(resources: Resources, coat: Int, source: CatDrawing, target: CatDrawing, right: Boolean): Correspondence {
-        val mirror = right && (source == CatDrawing.PLAYING || target == CatDrawing.PLAYING)
+        val mirror = right && (source.directional != target.directional)
         val key = Key(coat, source, target, mirror)
         cache.get(key)?.let { return it }
         val data = charts ?: resources.openRawResource(R.raw.cat_pose_mesh).use { stream ->

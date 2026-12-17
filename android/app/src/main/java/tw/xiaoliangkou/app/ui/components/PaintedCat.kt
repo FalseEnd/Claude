@@ -12,9 +12,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import tw.xiaoliangkou.app.R
 import kotlin.math.abs
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import tw.xiaoliangkou.app.R
 
 /** 各姿勢都以同一條腳掌基線對齊；臉的位置則依插畫構圖決定。 */
 internal enum class CatDrawing(val resource: Int, val mouth: Offset) {
@@ -23,26 +26,58 @@ internal enum class CatDrawing(val resource: Int, val mouth: Offset) {
     EATING(R.drawable.cat_eating, Offset(.312f, .865f)),
     GROOMING(R.drawable.cat_grooming, Offset(.453f, .526f)),
     SLEEPING(R.drawable.cat_sleeping, Offset(.29f, .775f)),
+    CROUCHING(R.drawable.cat_crouch, Offset(.26f, .711f)),
+    LOW(R.drawable.cat_low, Offset(.471f, .822f)),
+    LEANING(R.drawable.cat_lean, Offset(.459f, .647f));
+
+    val directional get() = this == PLAYING || this == CROUCHING
 }
 
-/** 快取最近使用的一張圖集及裁好的單格，每個單格約 400 KiB。 */
+/** One reusable 1280 px decoding buffer. Only the cropped 320 px cells are drawn. */
 internal object CatBitmaps {
     private val cells = LruCache<Pair<CatDrawing, Int>, Bitmap>(18)
-
     private var atlasDrawing: CatDrawing? = null
     private var atlas: Bitmap? = null
 
-    @Synchronized
     fun get(resources: Resources, drawing: CatDrawing, cell: Int): Bitmap {
         val key = drawing to cell
+        // Displaying a cached cat needn't wait on a background WebP decode.
+        return cells.get(key) ?: load(resources, key)
+    }
+
+    @Synchronized
+    private fun load(resources: Resources, key: Pair<CatDrawing, Int>): Bitmap {
         cells.get(key)?.let { return it }
-        val sheet = atlas?.takeIf { atlasDrawing == drawing } ?: BitmapFactory.decodeResource(resources, drawing.resource).also {
-            atlas = it
-            atlasDrawing = drawing
+        val (drawing, cell) = key
+        val sheet = atlas?.takeIf { atlasDrawing == drawing } ?: run {
+            val options = BitmapFactory.Options().apply { inMutable = true; inBitmap = atlas }
+            // Some vendor decoders reject reuse between PNG and WebP.
+            val decoded = try {
+                BitmapFactory.decodeResource(resources, drawing.resource, options)
+            } catch (_: IllegalArgumentException) {
+                options.inBitmap = null
+                BitmapFactory.decodeResource(resources, drawing.resource, options)
+            }
+            checkNotNull(decoded).also { atlas = it; atlasDrawing = drawing }
         }
         val w = sheet.width / 4
         val h = sheet.height / 4
         return Bitmap.createBitmap(sheet, cell % 4 * w, cell / 4 * h, w, h).also { cells.put(key, it) }
+    }
+
+    @Synchronized
+    fun clear() {
+        cells.evictAll()
+        atlas = null
+        atlasDrawing = null
+    }
+
+    suspend fun warm(resources: Resources, cell: Int) = withContext(Dispatchers.Default) {
+        for (drawing in listOf(CatDrawing.LEANING, CatDrawing.LOW, CatDrawing.CROUCHING, CatDrawing.PLAYING, CatDrawing.EATING,
+            CatDrawing.GROOMING, CatDrawing.SLEEPING)) {
+            ensureActive()
+            get(resources, drawing, cell).prepareToDraw()
+        }
     }
 }
 
@@ -129,8 +164,11 @@ internal class PaintedCat(val drawing: CatDrawing, private val resources: Resour
     }
 
     private fun setVertices(left: Float, top: Float, side: Float, pose: CatPose) {
-        if (drawing == CatDrawing.PLAYING) setPlayingVertices(left, top, side, pose)
-        else setBodyVertices(left, top, side, pose)
+        when (drawing) {
+            CatDrawing.PLAYING -> setPlayingVertices(left, top, side, pose)
+            CatDrawing.CROUCHING, CatDrawing.LOW, CatDrawing.LEANING -> setCrouchedVertices(left, top, side, pose)
+            else -> setBodyVertices(left, top, side, pose)
+        }
     }
 
     private fun setBodyVertices(left: Float, top: Float, side: Float, pose: CatPose) {
@@ -143,7 +181,7 @@ internal class PaintedCat(val drawing: CatDrawing, private val resources: Resour
             CatDrawing.SITTING -> pose.headY
             CatDrawing.GROOMING -> .019f * pose.lick
             CatDrawing.EATING -> .023f * pose.jaw - .012f
-            CatDrawing.SLEEPING, CatDrawing.PLAYING -> 0f
+            else -> 0f
         }
         val roll = if (sitting) pose.headRoll else if (grooming) -.025f * pose.lick else 0f
         var i = 0
@@ -163,6 +201,36 @@ internal class PaintedCat(val drawing: CatDrawing, private val resources: Resour
             val dy = head * (headY + (x - face.x) * roll) - paw * pose.paw +
                 tail * pose.tailY - ear * pose.ears * .035f + lid * (eyeY + .009f - y) * .94f
             vertices[i++] = left + (x + dx) * side
+            vertices[i++] = top + (y + dy) * side
+        }
+    }
+
+    // Weight rests on the far wrist when the near paw reaches for the yarn.
+    // A change of direction passes through the symmetrical, front-facing pose.
+    private fun setCrouchedVertices(left: Float, top: Float, side: Float, pose: CatPose) {
+        val profile = drawing.directional
+        val right = profile && pose.faceRight
+        val first = if (profile) .223f else .27f
+        val second = if (profile) .45f else .673f
+        val roll = (if (right) -1f else 1f) * pose.headRoll * .38f
+        val watch = (if (right) -1f else 1f) * pose.headX * .45f
+        var i = 0
+        for (row in 0..grid) for (column in 0..grid) {
+            val x = column.toFloat() / grid
+            val y = row.toFloat() / grid
+            val head = band(x, face.x, .28f) * band(y, face.y - .11f, .26f)
+            val legs = ((y - .72f) / .135f).coerceIn(0f, 1f)
+            val front = legs * band(x, first, .16f)
+            val far = legs * band(x, second, .133f)
+            val hip = if (profile) legs * band(x, .734f, .145f) else 0f
+            val tail = ((x - .6f) / .12f).coerceIn(0f, 1f) * ((.56f - y) / .18f).coerceIn(0f, 1f)
+            val ear = head * ((face.y - .14f - y) / .119f).coerceIn(0f, 1f)
+            val dx = head * (watch - (y - face.y) * roll) + tail * pose.tail +
+                front * (pose.pawX * .62f + .023f * pose.stride) - far * .030f * pose.stride + hip * .039f * pose.kick
+            val dy = head * (pose.headY * .16f + (x - face.x) * roll) - .052f * ear * pose.ears +
+                tail * pose.tailY * .6f - front * (.44f * pose.paw + .026f * pose.stride) -
+                far * .035f * (-pose.stride).coerceAtLeast(0f) - hip * .046f * pose.kick.coerceAtLeast(0f)
+            vertices[i++] = left + (if (right) 1f - x - dx else x + dx) * side
             vertices[i++] = top + (y + dy) * side
         }
     }

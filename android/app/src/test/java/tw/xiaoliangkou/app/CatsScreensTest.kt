@@ -18,14 +18,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,12 +44,11 @@ import tw.xiaoliangkou.app.data.Mood
 import tw.xiaoliangkou.app.data.Profile
 import tw.xiaoliangkou.app.data.Sharing
 import tw.xiaoliangkou.app.ui.AppViewModel
+import tw.xiaoliangkou.app.ui.SheetSpec
 import tw.xiaoliangkou.app.ui.components.HomeMoodCats
 import tw.xiaoliangkou.app.ui.components.homeCatPortrait
 import tw.xiaoliangkou.app.ui.screens.HomeScreen
 import tw.xiaoliangkou.app.ui.theme.XlkTheme
-import java.time.LocalDate
-import java.time.ZoneId
 
 /**
  * 首頁雙貓依照兩人各自的今日心情切換，同時涵蓋深色模式及窄螢幕。
@@ -91,6 +94,20 @@ class CatsScreensTest {
             assertEquals("home_${coat}_neutral", resources.getResourceEntryName(neutral))
             assertEquals(neutral, homeCatPortrait("unknown_mood", partner))
         }
+    }
+
+    @Test fun homePortraitsOpenMoodOrComfortWithoutPosting() {
+        val routes = mutableListOf<String>()
+        val sheets = mutableListOf<SheetSpec>()
+        val s = AppState(me = Profile("me", "小晴"), partner = Profile("partner", "小雨"), couple = Couple("couple"))
+        val vm = AppViewModel(RuntimeEnvironment.getApplication())
+        compose.setContent {
+            XlkTheme { HomeScreen(s, vm, open = { routes += it }, sheet = { sheets += it }) }
+        }
+        compose.onNodeWithContentDescription("小晴的小貓").performClick()
+        compose.onNodeWithContentDescription("小雨的小貓").performClick()
+        assertEquals(listOf("mood"), routes)
+        assertTrue(sheets.single() is SheetSpec.Comfort)
     }
 
     @Test fun homeUpdatesEachCatsLatestSharedMoodIndependently() {

@@ -1,5 +1,6 @@
 package tw.xiaoliangkou.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -62,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -87,7 +89,7 @@ fun TextStyle.unscaled(): TextStyle = with(LocalDensity.current) {
 fun Modifier.bouncyClick(enabled: Boolean = true, haptic: Boolean = false, role: Role = Role.Button, onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(dampingRatio = 0.35f, stiffness = 500f), label = "bounce")
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = .76f, stiffness = 700f), label = "bounce")
     val feedback = LocalHapticFeedback.current
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -109,7 +111,7 @@ fun CuteCard(
     Column(
         modifier
             .fillMaxWidth()
-            .shadow(10.dp, shape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+            .shadow(5.dp, shape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
             .clip(shape)
             .background(color)
             .then(if (onClick != null) Modifier.bouncyClick(onClick = onClick) else Modifier)
@@ -347,13 +349,17 @@ fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, emoji: 
 }
 
 @Composable
-fun MenuRow(icon: ImageVector, tint: Color, bg: Color, title: String, subtitle: String? = null, onClick: () -> Unit) {
+fun MenuRow(
+    icon: ImageVector, tint: Color, bg: Color, title: String, subtitle: String? = null,
+    @DrawableRes illustration: Int? = null, onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).bouncyClick(onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconBubble(icon, tint, bg)
+        if (illustration == null) IconBubble(icon, tint, bg)
+        else Image(painterResource(illustration), null, Modifier.size(40.dp).padding(2.dp))
         Column(Modifier.weight(1f)) {
             TidyText(title, style = MaterialTheme.typography.titleSmall)
             // 說明是這一頁有什麼，字放大時換行，不要只剩一半

@@ -1,9 +1,10 @@
 package tw.xiaoliangkou.app.ui.screens
 
-import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
@@ -52,11 +56,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -64,9 +72,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import tw.xiaoliangkou.app.R
 import tw.xiaoliangkou.app.core.Catalog
 import tw.xiaoliangkou.app.core.Cycle
 import tw.xiaoliangkou.app.core.Dates
@@ -87,12 +97,13 @@ import tw.xiaoliangkou.app.ui.components.Avatar
 import tw.xiaoliangkou.app.ui.components.BatteryPill
 import tw.xiaoliangkou.app.ui.components.ButtonRow
 import tw.xiaoliangkou.app.ui.components.CountUpText
-import tw.xiaoliangkou.app.ui.components.HomeMoodCats
 import tw.xiaoliangkou.app.ui.components.CuteButton
 import tw.xiaoliangkou.app.ui.components.CuteCard
 import tw.xiaoliangkou.app.ui.components.CuteField
 import tw.xiaoliangkou.app.ui.components.EmojiBubble
 import tw.xiaoliangkou.app.ui.components.HeartBeat
+import tw.xiaoliangkou.app.ui.components.HomeMoodCats
+import tw.xiaoliangkou.app.ui.components.IllustratedIcon
 import tw.xiaoliangkou.app.ui.components.Pill
 import tw.xiaoliangkou.app.ui.components.SectionTitle
 import tw.xiaoliangkou.app.ui.components.Segmented
@@ -101,9 +112,7 @@ import tw.xiaoliangkou.app.ui.components.StatTile
 import tw.xiaoliangkou.app.ui.components.StickerImage
 import tw.xiaoliangkou.app.ui.components.TidyText
 import tw.xiaoliangkou.app.ui.components.bouncyClick
-import tw.xiaoliangkou.app.ui.components.unscaled
 import tw.xiaoliangkou.app.ui.theme.Cute
-import java.time.LocalDate
 
 @Composable
 fun HomeScreen(s: AppState, vm: AppViewModel, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
@@ -112,20 +121,21 @@ fun HomeScreen(s: AppState, vm: AppViewModel, open: (String) -> Unit, sheet: (Sh
     val myMood = Derived.moodToday(s, s.myId)
     val partnerMood = if (s.partnerSharing?.shareMood == true) Derived.moodToday(s, s.partner?.id) else null
     // 每一項都有 key：安撫的卡片出現、消失時，畫面不會跳
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(state = rememberTabListState("home"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "top") { TopBar(s, open) }
-        item(key = "hero") { Hero(s, myMood, partnerMood) }
+        item(key = "hero") { Hero(s, myMood, partnerMood, open, sheet) }
         if (s.mySharing?.paused == true) item(key = "paused") {
             Banner("🙈", "你暫停分享到 ${Fmt.time(s.mySharing.pausedUntilInstant!!)}，${s.partnerName} 看得到你暫停了。", Cute.colors.butter.copy(alpha = 0.35f)) {
                 SoftButton("恢復", small = true) { vm.act("已恢復分享") { it.pauseSharing(0) } }
             }
         }
+        item(key = "quick") { QuickActions(s, open, sheet) }
         if (received != null) item(key = "received") { ReceivedComfort(s, vm, received) }
         item(key = "phone") { PhoneCard(s, vm, open) }
         item(key = "mood") { MoodCard(s, myMood, partnerMood, open, sheet) }
         if (s.paired) item(key = "pet") { HomePetCard(s, vm, open) }
         if (s.paired) item(key = "weather") { HomeWeatherCard(s, vm, open) }
-        item(key = "quick") { QuickActions(s, open, sheet) }
         careBanner(s)?.let { (emoji, text) -> item(key = "care") { Banner(emoji, text, Cute.colors.periodSoft) { SoftButton("看看", small = true) { open("cycle") } } } }
         item(key = "upcoming") { Upcoming(s, open) }
         item(key = "recent") { Recent(s, open) }
@@ -138,19 +148,24 @@ private fun ReceivedComfort(s: AppState, vm: AppViewModel, c: Comfort) {
     val kind = Catalog.comfort(c.kind)
     val sticker = c.sticker?.takeIf(Giphy::isValidId)
     val message = c.message?.trim()?.takeIf { it.isNotEmpty() }
-    CuteCard(color = Cute.colors.partnerSoft) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Avatar(s.partnerName, Cute.colors.partner, 40.dp, image = s.partner?.avatarUrl)
-            Column(Modifier.weight(1f)) {
-                TidyText("${s.partnerName} ${kind?.push ?: "安撫了你"}", style = MaterialTheme.typography.titleSmall)
-                Text(Fmt.rel(c.createdAt.toInstantOrNull()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    CuteCard(color = Cute.colors.partnerSoft, padding = PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Avatar(s.partnerName, Cute.colors.partner, 36.dp, image = s.partner?.avatarUrl)
+                    Column(Modifier.weight(1f)) {
+                        TidyText("${s.partnerName} ${kind?.push ?: "安撫了你"}", style = MaterialTheme.typography.titleSmall)
+                        Text(Fmt.rel(c.createdAt.toInstantOrNull()), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (message != null) TidyText(
+                    message, Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Cute.colors.card.copy(alpha = .84f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp), style = MaterialTheme.typography.bodyMedium,
+                )
             }
+            if (sticker != null) StickerImage(sticker, Modifier.size(82.dp))
         }
-        if (sticker != null) StickerImage(sticker, Modifier.size(120.dp))
-        if (message != null) TidyText(
-            message, Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Cute.colors.card.copy(alpha = 0.8f)).padding(horizontal = 14.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.bodyMedium,
-        )
         // 直接回一句話（和通知上的「💬 回覆」一樣）：先標成看過、再送「我在 💬」的安撫，悄悄話就是打的字
         var reply by rememberSaveable(c.id) { mutableStateOf("") }
         val text = reply.trim()
@@ -177,7 +192,7 @@ private fun ReceivedComfort(s: AppState, vm: AppViewModel, c: Comfort) {
 @Composable
 private fun TopBar(s: AppState, open: (String) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HeartBeat { IllustratedIcon("💞", Modifier.size(30.dp)) }
+        HeartBeat { Image(painterResource(R.drawable.pet_item_heart), null, Modifier.size(28.dp)) }
         Text("小倆口", style = MaterialTheme.typography.headlineSmall)
         if (s.demo) Pill("示範模式", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
         else if (!s.connected) Pill("連線中…", Cute.colors.butter.copy(alpha = 0.4f))
@@ -192,32 +207,53 @@ private fun TopBar(s: AppState, open: (String) -> Unit) {
 }
 
 @Composable
-private fun Hero(s: AppState, myMood: Mood?, partnerMood: Mood?) {
-    val since = s.togetherSince
-    val days = since?.let { Dates.daysTogether(it, LocalDate.now()) }
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp))
-            .background(Brush.verticalGradient(listOf(Cute.colors.partnerSoft, MaterialTheme.colorScheme.background)))
-            .padding(top = 12.dp, bottom = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        HomeMoodCats(
-            myName = s.me?.displayName ?: "我", myMood = Catalog.mood(myMood?.mood),
-            partnerName = s.partnerName, partnerMood = Catalog.mood(partnerMood?.mood),
-        )
-        if (days != null) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("在一起", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
-                CountUpText(days, MaterialTheme.typography.displayLarge, prefix = "第 ", suffix = " 天", color = MaterialTheme.colorScheme.primary)
+private fun Hero(s: AppState, myMood: Mood?, partnerMood: Mood?, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
+    val days = s.togetherSince?.let { Dates.daysTogether(it, LocalDate.now()) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < .5f
+    val ink = if (dark) Color(0xFFFFF5E7) else Color(0xFF643E37)
+    val shared = s.partnerSharing?.locationLive == true
+    val loc = when {
+        s.partnerNearby -> "${s.partnerName} 就在你身邊"
+        shared -> listOfNotNull("${s.partnerName} ${Derived.partnerWhere(s)}", Derived.distanceText(s, "相距")).joinToString(" · ")
+        s.partnerSharing?.paused == true -> "${s.partnerName} 暫停分享到 ${Fmt.time(s.partnerSharing.pausedUntilInstant!!)}"
+        else -> "${s.partnerName} 沒有分享位置"
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Cute.colors.card)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Image(painterResource(if (dark) R.drawable.home_meadow_night else R.drawable.home_meadow_day), null,
+                Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+            Column(Modifier.padding(top = 8.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (days != null) {
+                    Row(
+                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).bouncyClick { open("anniv") }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Text("在一起", style = MaterialTheme.typography.titleMedium, color = ink)
+                        CountUpText(days, MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                            prefix = "第 ", suffix = " 天", color = if (dark) Color(0xFFFFD7DE) else Color(0xFFAC365B))
+                    }
+                }
+                HomeMoodCats(
+                    myName = s.me?.displayName ?: "我", myMood = Catalog.mood(myMood?.mood),
+                    partnerName = s.partnerName, partnerMood = Catalog.mood(partnerMood?.mood),
+                    setMood = { open("mood") }, comfort = { sheet(SheetSpec.Comfort()) },
+                )
             }
         }
-        // 藍牙偵測到就在身邊：不管有沒有分享位置都寫（兩支手機就在一起，GPS 算的距離常常不準）
-        val loc = if (s.partnerNearby) "${s.partnerName} 就在你身邊"
-        else if (s.partnerSharing?.locationLive == true) {
-            listOfNotNull("${s.partnerName} ${Derived.partnerWhere(s)}", Derived.distanceText(s, "相距")).joinToString(" · ")
-        } else if (s.partnerSharing?.paused == true) "${s.partnerName} 暫停分享到 ${Fmt.time(s.partnerSharing.pausedUntilInstant!!)}"
-        else "${s.partnerName} 沒有分享位置"
-        Text(loc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth().then(if (shared) Modifier.bouncyClick { open("map") } else Modifier)
+                .heightIn(min = if (shared) 48.dp else 40.dp).padding(horizontal = 12.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (s.partnerNearby) Icons.Rounded.Favorite else Icons.Rounded.LocationOn, null,
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+            TidyText(loc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.Center)
+            if (shared) Icon(Icons.Rounded.ChevronRight, "查看地圖", Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -518,23 +554,31 @@ private fun NameAndTime(name: String, time: String?) {
 @Composable
 private fun QuickActions(s: AppState, open: (String) -> Unit, sheet: (SheetSpec) -> Unit) {
     val pending = s.partnerExpenses.count { it.waitingForGuess }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Quick("🤗", "安撫", Cute.colors.partnerSoft, Modifier.weight(1f)) { sheet(SheetSpec.Comfort()) }
-        Quick("💰", "猜花費", Cute.colors.butter.copy(alpha = 0.35f), Modifier.weight(1f), badge = pending) { open("money") }
-        Quick("🌸", "經期", Cute.colors.periodSoft, Modifier.weight(1f)) { open("cycle") }
-        Quick("🎂", "紀念日", Cute.colors.lavender.copy(alpha = 0.3f), Modifier.weight(1f)) { open("anniv") }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Cute.colors.card)
+        .padding(horizontal = 5.dp, vertical = 4.dp)) {
+        Quick(R.drawable.shortcut_comfort, "安撫", Modifier.weight(1f)) { sheet(SheetSpec.Comfort()) }
+        if (s.paired && (s.petReady || s.petOutdated)) {
+            Quick(R.drawable.pet_item_paw, "寵物", Modifier.weight(1f)) {
+                open(s.petRoute())
+            }
+        }
+        Quick(R.drawable.shortcut_guess, "猜花費", Modifier.weight(1f), badge = pending) { open("money") }
+        Quick(R.drawable.shortcut_cycle, "經期", Modifier.weight(1f)) { open("cycle") }
+        Quick(R.drawable.shortcut_anniversary, "紀念日", Modifier.weight(1f)) { open("anniv") }
     }
 }
 
 @Composable
-private fun Quick(emoji: String, label: String, bg: Color, modifier: Modifier, badge: Int = 0, onClick: () -> Unit) {
+private fun Quick(@DrawableRes icon: Int, label: String, modifier: Modifier, badge: Int = 0, onClick: () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).background(Cute.colors.card).bouncyClick(haptic = true, onClick = onClick).padding(vertical = 12.dp),
+        modifier.clip(RoundedCornerShape(18.dp)).bouncyClick(haptic = true, onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } }) { EmojiBubble(emoji, bg, 46.dp) }
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        BadgedBox(badge = { if (badge > 0) Badge { Text(if (badge > 9) "9+" else badge.toString()) } }) {
+            Image(painterResource(icon), null, Modifier.size(37.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
 }
 

@@ -85,7 +85,8 @@ import java.time.LocalDate
 fun MoneyScreen(s: AppState, vm: AppViewModel, sheet: (SheetSpec) -> Unit) {
     var who by remember { mutableStateOf("partner") }
     val mine = who == "me"
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(state = rememberTabListState("money"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { ScreenHeader("帳本") }
         item { Segmented(listOf("partner" to "${s.partnerName} 的帳本", "me" to "我的帳本"), who) { who = it } }
         if (!mine && s.partnerSharing?.shareExpenses != true) {
