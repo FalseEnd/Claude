@@ -357,6 +357,7 @@ class ScreensTest {
         var asked: String? = null
         var opened: SheetSpec? = null
         shot("27_map_search") { MapScreen(s, vm, { opened = it }) { q, _ -> asked = q; hits } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("台北101")
         field.performImeAction()
@@ -411,6 +412,7 @@ class ScreensTest {
     @Test fun mapSearchMessages() {
         var fail = false
         shot("29_map_search_empty") { MapScreen(s, vm, {}) { _, _ -> if (fail) throw java.io.IOException("offline") else emptyList() } }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("asdfghjkl")
         field.performImeAction()
@@ -418,7 +420,7 @@ class ScreensTest {
         compose.onNodeWithText("找不到「asdfghjkl」，試試加上縣市或路名").assertExists()
         compose.onRoot().captureRoboImage("build/screens/29_map_search_empty.png")
         fail = true
-        field.performImeAction()
+        compose.onNodeWithText("搜尋").performClick()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithText("搜尋失敗，請確認網路連線").assertExists()
     }

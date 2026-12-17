@@ -113,6 +113,34 @@ class EverydayScreensTest {
         assertEquals(map.mapCenter.longitude, pin.lng, 0.00005)
     }
 
+    @Test fun onlyExplicitSearchCanFocusTheEditorAndMapControlsReleaseIt() {
+        var remote = 0
+        show { MapScreen(s, vm, {}) { _, _ -> remote++; emptyList() } }
+        val text = compose.onNode(hasSetTextAction())
+        val prompt = compose.onNodeWithContentDescription("搜尋地址、標點或座標")
+        text.assertDoesNotExist()
+        prompt.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+        prompt.performTouchInput { click(Offset(22.dp.toPx(), center.y)) }
+        text.assertIsFocused().performTextInput("台北")
+        compose.onNodeWithContentDescription("展開地圖").performClick()
+        text.assertDoesNotExist()
+        compose.onNodeWithText("台北").assertIsDisplayed()
+        prompt.performClick()
+        text.assertIsFocused().performTextInput("車站")
+        compose.onNodeWithContentDescription("放大一級").performClick()
+        text.assertDoesNotExist()
+        compose.onNodeWithText("台北車站").assertIsDisplayed()
+        prompt.performClick()
+        compose.onNodeWithContentDescription("顯示兩人位置").performClick()
+        text.assertDoesNotExist()
+        compose.onNodeWithContentDescription("我的位置").performClick()
+        text.assertDoesNotExist()
+        compose.onNodeWithContentDescription("新增標點").performClick()
+        compose.onNodeWithText("取消").performClick()
+        text.assertDoesNotExist()
+        assertEquals(0, remote)
+    }
+
     @Test fun expandedAndSavedPlaceActions() {
         var opened: SheetSpec? = null
         var remote = 0
@@ -249,6 +277,7 @@ class EverydayScreensTest {
         restoration.setContent {
             XlkTheme(dark = false) { MapScreen(s, vm, {}, searcher = finder) }
         }
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("空中花園")
         compose.onNode(hasSetTextAction()).performImeAction()
         compose.onNodeWithContentDescription("關閉標記").assertExists()
@@ -257,9 +286,13 @@ class EverydayScreensTest {
         compose.onNodeWithContentDescription("複製座標").assertExists()
         assertEquals(1, requests)
         compose.onNodeWithContentDescription("關閉標記").performClick()
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("還沒送出的地址")
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNode(hasSetTextAction()).assertTextContains("還沒送出的地址")
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithText("還沒送出的地址").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
+        compose.onNode(hasSetTextAction()).assertIsFocused().assertTextContains("還沒送出的地址")
         assertEquals(1, requests)
     }
 
@@ -350,6 +383,7 @@ class EverydayScreensTest {
         assertTrue(handled)
         compose.onNodeWithText("編輯標點").assertIsDisplayed()
         compose.onNodeWithContentDescription("關閉標記").performClick()
+        compose.onNodeWithContentDescription("搜尋地址、標點或座標").performClick()
         val field = compose.onNode(hasSetTextAction())
         field.performTextInput("25.0340，121.5643")
         field.performImeAction()

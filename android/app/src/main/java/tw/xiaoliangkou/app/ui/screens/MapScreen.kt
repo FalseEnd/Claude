@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,7 +40,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,7 +89,7 @@ fun MapScreen(
     var movingId by rememberSaveable(s.couple?.id) { mutableStateOf<String?>(null) }
     val moving = s.places.firstOrNull { it.id == movingId }
     val radius = moving?.radiusM ?: 150
-    var focused by remember { mutableStateOf(false) }
+    var editingSearch by remember(s.myId, s.couple?.id) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scroll = rememberScrollState()
@@ -96,7 +100,9 @@ fun MapScreen(
     val partner = s.sharedLocation?.point
     val show = if (owner.status == Locator.Status.OK) s else s.copy(myLocation = null)
 
-    fun hideKeyboard() {
+    fun endSearchInput() {
+        if (!editingSearch) return
+        editingSearch = false
         keyboard?.hide()
         focus.clearFocus()
     }
@@ -106,17 +112,17 @@ fun MapScreen(
         movingId = null
         camera.picking = false
         search.dismiss()
-        hideKeyboard()
+        endSearchInput()
     }
     fun choose(item: MapResult) {
-        hideKeyboard()
+        endSearchInput()
         owner.cancelFocus()
         search.pick(item)
         camera.focus(item.point, level = item.hit.zoom)
         top()
     }
     fun submit(includeSaved: Boolean = true, localOnly: Boolean = false) {
-        hideKeyboard()
+        endSearchInput()
         owner.cancelFocus()
         camera.takeControl()
         search.run(if (includeSaved) s.places else emptyList(), camera.center ?: owner.point, ::choose, localOnly)
@@ -140,7 +146,9 @@ fun MapScreen(
         sheet(SheetSpec.EventEdit(null, day, saved?.name ?: selection.dateAddress(), saved?.id))
     }
 
-    OnTabReselected("map") { scroll.animateScrollTo(0) }
+    // 不讓上一頁的輸入法遮住地圖。草稿跟著分頁保留，編輯焦點則只在點擊搜尋欄時取得。
+    LaunchedEffect(Unit) { if (!editingSearch) keyboard?.hide() }
+    OnTabReselected("map") { endSearchInput(); scroll.animateScrollTo(0) }
     LaunchedEffect(initialPlace, initialPlaceId, s.places) {
         if (initialPlaceId != null) {
             // 剛儲存的結果可能比清單早一個畫面到達，依 ID 等清單更新，避免把私人標點名稱交給地址服務。
@@ -171,9 +179,9 @@ fun MapScreen(
             if (updated == null) search.dismiss() else if (updated != search.selected) search.pick(updated)
         }
     }
-    BackHandler(enabled = focused || search.hasContent || expanded || picking || backToDate != null) {
+    BackHandler(enabled = editingSearch || search.hasContent || expanded || picking || backToDate != null) {
         when {
-            focused -> hideKeyboard()
+            editingSearch -> endSearchInput()
             picking -> leaveSelection()
             expanded -> expanded = false
             backToDate != null && (search.selected != null || !search.hasContent) -> backToDate()
@@ -211,7 +219,7 @@ fun MapScreen(
                         }
                     }
                 }
-                IconButton(onClick = { expanded = !expanded; top() }) {
+                IconButton(onClick = { endSearchInput(); expanded = !expanded; top() }) {
                     Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                         if (expanded) "縮小地圖" else "展開地圖")
                 }
@@ -225,7 +233,7 @@ fun MapScreen(
                         owner.point, camera, search.selected?.hit, radius.takeIf { picking }, online = connection.available,
                         fallback = offline, showScale = (picking || expanded) && search.selected == null,
                         onTouch = {
-                            if (focused) hideKeyboard()
+                            endSearchInput()
                             owner.cancelFocus()
                             if (search.busy || search.results.isNotEmpty()) search.dismiss(keepText = true)
                         },
@@ -241,7 +249,7 @@ fun MapScreen(
                         val controls = if (height >= 410.dp)
                             Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 10.dp)
                         else Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
-                        ZoomButtons(camera, controls)
+                        ZoomButtons(controls) { step -> endSearchInput(); camera.zoomBy(step) }
                     }
                     if (picking) {
                         CenterPicker(camera, radius, onCancel = ::leaveSelection) { point ->
@@ -280,7 +288,9 @@ fun MapScreen(
                                 }, onAdd = { pickOnMap() })
                         }
                         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp)) {
-                            MapSearchBar(search, { focused = it }, { submit() }, ::leaveSelection)
+                            MapSearchBar(search, editingSearch,
+                                onStart = { owner.cancelFocus(); editingSearch = true },
+                                onBlur = { editingSearch = false }, onSearch = { submit() }, close = ::leaveSelection)
                             if (search.results.isNotEmpty()) SearchResults(search.results, ::choose) { submit(includeSaved = false) }
                             else search.message?.let { SearchMessage(it) { search.message = null } }
                         }
@@ -368,10 +378,10 @@ private fun MapShortcuts(
 }
 
 @Composable
-private fun ZoomButtons(camera: MapCamera, modifier: Modifier) {
+private fun ZoomButtons(modifier: Modifier, zoom: (Int) -> Unit) {
     Column(modifier.shadow(4.dp, RoundedCornerShape(22.dp)).background(Cute.colors.card, RoundedCornerShape(22.dp))) {
-        IconButton(onClick = { camera.zoomBy(1) }) { Icon(Icons.Rounded.Add, "放大一級") }
-        IconButton(onClick = { camera.zoomBy(-1) }) { Icon(Icons.Rounded.Remove, "縮小一級") }
+        IconButton(onClick = { zoom(1) }) { Icon(Icons.Rounded.Add, "放大一級") }
+        IconButton(onClick = { zoom(-1) }) { Icon(Icons.Rounded.Remove, "縮小一級") }
     }
 }
 
@@ -399,34 +409,60 @@ private fun BoxScope.CenterPicker(camera: MapCamera, radius: Int, onCancel: () -
     }
 }
 
+/** 瀏覽時只提供可按的搜尋列，避免 Android 8 在清除焦點時自動選回唯一的文字輸入框。 */
 @Composable
-private fun MapSearchBar(search: MapSearch, focus: (Boolean) -> Unit, onSearch: () -> Unit, close: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).shadow(5.dp, RoundedCornerShape(25.dp))
-        .background(Cute.colors.card, RoundedCornerShape(25.dp)).padding(start = 14.dp, end = 4.dp),
+private fun MapSearchBar(
+    search: MapSearch,
+    editing: Boolean,
+    onStart: () -> Unit,
+    onBlur: () -> Unit,
+    onSearch: () -> Unit,
+    close: () -> Unit,
+) {
+    val label = "搜尋地址、標點或座標"
+    val prompt = if (LocalDensity.current.fontScale > 1.4f) "搜尋地點或座標" else label
+    Row(Modifier.fillMaxWidth().shadow(5.dp, RoundedCornerShape(25.dp)).background(Cute.colors.card).padding(end = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.width(8.dp))
-        BasicTextField(
-            value = search.query,
-            onValueChange = search::edit,
-            modifier = Modifier.weight(1f).onFocusChanged { focus(it.isFocused) }
-                .semantics { contentDescription = "搜尋地址、標點或座標" },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-            decorationBox = { field ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (search.query.isEmpty()) {
-                        Text(if (LocalDensity.current.fontScale > 1.4f) "搜尋地點或座標" else "搜尋地址、標點或座標",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    field()
-                }
-            },
-        )
+        val activate = if (editing) Modifier else Modifier
+            .clickable(role = Role.Button, onClickLabel = "輸入搜尋內容", onClick = onStart)
+            .semantics { contentDescription = label }
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).then(activate).padding(start = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(8.dp))
+            val style = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+            val hint = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (editing) {
+                val requester = remember { FocusRequester() }
+                var acquired by remember { mutableStateOf(false) }
+                var field by remember(search) { mutableStateOf(TextFieldValue(search.query, TextRange(search.query.length))) }
+                BasicTextField(
+                    value = field.copy(text = search.query),
+                    onValueChange = {
+                        field = it
+                        if (it.text != search.query) search.edit(it.text)
+                    },
+                    modifier = Modifier.weight(1f).focusRequester(requester).onFocusChanged {
+                        if (it.isFocused) acquired = true else if (acquired) onBlur()
+                    }.semantics { contentDescription = label },
+                    singleLine = true,
+                    textStyle = style,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    decorationBox = { input ->
+                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                            if (search.query.isEmpty()) Text(prompt, style = hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            input()
+                        }
+                    },
+                )
+                LaunchedEffect(requester) { requester.requestFocus() }
+            } else {
+                Text(search.query.ifEmpty { prompt }, style = if (search.query.isEmpty()) hint else style,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         if (search.busy) CircularProgressIndicator(Modifier.size(19.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
         if (search.query.isNotEmpty()) {
             IconButton(onClick = close) { Icon(Icons.Rounded.Close, if (search.busy) "取消搜尋" else "清除", Modifier.size(20.dp)) }
