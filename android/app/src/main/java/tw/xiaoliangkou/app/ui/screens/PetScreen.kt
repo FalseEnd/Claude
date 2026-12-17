@@ -405,6 +405,7 @@ private fun PetDashboard(
         if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset > 0) list.requestScrollToItem(0)
     }
     fun toggle(action: String) {
+        returnToPet()
         pick(if (picker == action) null else action)
     }
     fun care(action: String, item: String?) {
@@ -451,10 +452,13 @@ private fun PetDashboard(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val roomHeight = minOf((maxWidth - 32.dp) * .715f, maxHeight * .47f).coerceIn(166.dp, 350.dp)
-        // Leave the animal onscreen when the keyboard-sized tray would push its head
-        // above the viewport. Keep both item categories accessible in the compact tray.
-        val compactTray = picker != null && maxHeight - roomHeight < 310.dp * LocalDensity.current.fontScale
+        // Reserve space even with the tray closed, so the room and speech bubble stay put
+        // when switching tools. In compact mode the meters and food tray have five text lines.
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val compactSpace = 248.dp + 94.dp * (fontScale - 1f)
+        val roomHeight = minOf((maxWidth - 32.dp) * .715f, maxHeight * .47f, maxHeight - compactSpace)
+            .coerceIn(166.dp, 350.dp)
+        val compactTray = picker != null && maxHeight - roomHeight < 350.dp * fontScale
         LazyColumn(
             state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

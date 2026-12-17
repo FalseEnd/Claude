@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -337,7 +338,8 @@ private fun MainScaffold(vm: AppViewModel, pendingRoute: String?, routeHandled: 
     ) { pad ->
         CompositionLocalProvider(LocalReselections provides reselections) {
             NavHost(
-                nav, "home", Modifier.padding(pad).statusBarsPadding(),
+                // Scaffold already includes the status bar, system gestures and any bottom bar.
+                nav, "home", Modifier.padding(pad).consumeWindowInsets(pad),
                 enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 10 } },
                 exitTransition = { fadeOut(tween(160)) },
                 popEnterTransition = { fadeIn(tween(220)) },

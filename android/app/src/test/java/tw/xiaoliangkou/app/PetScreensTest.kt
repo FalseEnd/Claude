@@ -17,7 +17,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -270,6 +272,23 @@ class PetScreensTest {
         assertFalse(has("出去散步囉"))
         assertEquals(1, calls)
         assertEquals("walk", demo.state.value.dog!!.events.first { it.action == "play" }.item)
+    }
+
+    // 360 × 640 dp portrait with a 24 dp status bar and a 48 dp navigation bar.
+    @Config(qualifiers = "zh-rTW-w360dp-h568dp-xhdpi")
+    @Test fun shortScreenKeepsTheRoomInPlaceAcrossBothTrays() {
+        show(afternoon) { PetScreen(demo.state.value, vm, {}, {}) }
+        fun roomBounds() = compose.onNodeWithContentDescription("摸摸麻糬").fetchSemanticsNode().boundsInRoot
+        val original = roomBounds()
+        listOf("餵食" to "小魚乾", "陪玩" to "雷射筆").forEach { (action, option) ->
+            compose.onNodeWithText(action).performClick()
+            compose.mainClock.advanceTimeBy(800)
+            compose.onNodeWithText(option).assertIsDisplayed().assertHasClickAction().assertIsEnabled()
+            assertEquals(original, roomBounds())
+        }
+        compose.onNodeWithContentDescription("收起選單").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(original, roomBounds())
     }
 
     @Config(qualifiers = "zh-rTW-w320dp-h600dp-xhdpi", fontScale = 1.35f)

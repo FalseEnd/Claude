@@ -126,7 +126,7 @@ Windows 用 `gradlew.bat assembleRelease`。正式上架前請換成自己的簽
 
 想保留手機上的原版一起試用，可以在 `android` 目錄執行 `./gradlew assembleRelease -PsideBySide=true`。輸出路徑相同，安裝後會多出「小倆口體驗版」（`tw.xiaoliangkou.app.studio`）。兩版的登入和手機設定各自獨立。用「先看看示範」即可試玩。若登入同一個帳號，照顧、留言等操作仍會同步到同一份雲端資料。
 
-版本號在 `android/app/build.gradle.kts`（目前 `versionName` 0.6.0、`versionCode` 31），裝好後在 App「我的」最下面看得到。
+版本號在 `android/app/build.gradle.kts`（目前 `versionName` 0.6.0、`versionCode` 32），裝好後在 App「我的」最下面看得到。
 
 ## 測試
 
