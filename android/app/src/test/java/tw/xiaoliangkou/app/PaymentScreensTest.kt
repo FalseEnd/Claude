@@ -239,7 +239,8 @@ class PaymentScreensTest {
 
     @Test fun bookkeepingOpensFromMyOwnLedgerOnly() {
         var opened: SheetSpec? = null
-        compose.setContent { XlkTheme(dark = false) { MoneyScreen(demo.state.value, vm) { opened = it } } }
+        val initial = demo.state.value
+        compose.setContent { XlkTheme(dark = false) { MoneyScreen(initial, vm) { opened = it } } }
         compose.onNodeWithText("自動記帳").assertDoesNotExist()
         tap("我的帳本")
         compose.onNodeWithText("自動記帳").performScrollTo().performClick()
