@@ -90,6 +90,15 @@ class EverydayScreensTest {
         return requireNotNull(find(activity.window.decorView))
     }
 
+    private fun assertZoomOutsideMap() {
+        val top = compose.onNodeWithTag("map").fetchSemanticsNode().boundsInRoot.top
+        for (label in listOf("放大一級", "縮小一級")) {
+            val button = compose.onNodeWithContentDescription(label)
+                .assertIsDisplayed().assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            assertTrue("$label 會遮住地圖標記", button.fetchSemanticsNode().boundsInRoot.bottom <= top)
+        }
+    }
+
     @Test fun mapSelectionUsesDraggedCentreAndNeverDefaultCoordinates() {
         var opened: SheetSpec? = null
         show { MapScreen(s, vm, { opened = it }) { _, _ -> emptyList() } }
@@ -99,6 +108,7 @@ class EverydayScreensTest {
         capture("map")
         compose.onNodeWithContentDescription("新增標點").performClick()
         compose.onNodeWithText("用這個位置").assertIsDisplayed()
+        assertZoomOutsideMap()
         assertNull(opened)
         compose.onNodeWithTag("map").performTouchInput {
             swipe(Offset(width * 0.35f, height * 0.66f), Offset(width * 0.35f, height * 0.33f), 650)
@@ -148,7 +158,7 @@ class EverydayScreensTest {
         show(dark = true) { MapScreen(s, vm, { opened = it }) { _, _ -> remote++; emptyList() } }
         compose.onNodeWithContentDescription("展開地圖").performClick()
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithContentDescription("放大一級").assertIsDisplayed()
+        assertZoomOutsideMap()
         capture("expanded")
         compose.onNodeWithContentDescription("縮小地圖").performClick()
         compose.onNodeWithText(place.name).performScrollTo().performClick()
@@ -227,6 +237,11 @@ class EverydayScreensTest {
             compose.onNodeWithText(label).assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         }
         capture("narrow_pin")
+        compose.onNodeWithContentDescription("展開地圖").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertZoomOutsideMap()
+        compose.onNodeWithContentDescription("管理位置分享", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("縮小地圖").performClick()
         compose.onNodeWithContentDescription("編輯標點").performClick()
         assertEquals(place.id, (opened as SheetSpec.PlaceEdit).id)
         compose.onNodeWithContentDescription("在這裡約會").performClick()

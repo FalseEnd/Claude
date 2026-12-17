@@ -192,9 +192,20 @@ fun MapScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = if (expanded) (maxHeight - 108.dp).coerceAtLeast(260.dp)
             else (maxHeight * 0.60f).coerceIn(310.dp, 470.dp)
+        // 縮放鍵放在標題列，地圖兩側留給頭像、誤差圈與連線。
+        val showZoom = expanded || picking
+        val fontScale = LocalDensity.current.fontScale
+        val titleRoom = maxWidth - (if (backToDate == null) 32.dp else 64.dp) -
+            (if (showZoom) 144.dp else 48.dp)
+        val title = when {
+            !picking -> "地圖"
+            titleRoom < 108.dp * fontScale -> if (moving != null) "移動" else "選點"
+            moving != null -> "移動標點"
+            else -> "選擇位置"
+        }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = if (expanded) 0.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ScreenHeader(if (moving != null) "移動標點" else if (picking) "選擇位置" else "地圖", onBack = backToDate) {
+            ScreenHeader(title, onBack = backToDate) {
                 if (!picking) {
                     val mine = s.mySharing
                     val info = when {
@@ -206,7 +217,7 @@ fun MapScreen(
                     }
                     val symbol = if (mine?.locationLive == true && owner.status == Locator.Status.OK)
                         Icons.Rounded.LocationOn else Icons.Rounded.Lock
-                    if (LocalDensity.current.fontScale > 1.4f || windowNarrowerThan(340.dp)) {
+                    if (fontScale > 1.4f || titleRoom < (if (s.demo) 155.dp else 188.dp) * fontScale) {
                         if (onSharing != null && s.paired) IconButton(onClick = onSharing) {
                             Icon(symbol, "$info，管理位置分享")
                         }
@@ -219,6 +230,7 @@ fun MapScreen(
                         }
                     }
                 }
+                if (showZoom) ZoomButtons { step -> endSearchInput(); camera.zoomBy(step) }
                 IconButton(onClick = { endSearchInput(); expanded = !expanded; top() }) {
                     Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                         if (expanded) "縮小地圖" else "展開地圖")
@@ -244,13 +256,6 @@ fun MapScreen(
                             else { leaveSelection(); sheet(SheetSpec.PlaceEdit(null, lat, lng)) }
                         },
                     )
-                    if (expanded || picking) {
-                        // 不佔用地圖中央的兩人連線與頭像。
-                        val controls = if (height >= 410.dp)
-                            Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 10.dp)
-                        else Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
-                        ZoomButtons(controls) { step -> endSearchInput(); camera.zoomBy(step) }
-                    }
                     if (picking) {
                         CenterPicker(camera, radius, onCancel = ::leaveSelection) { point ->
                             camera.takeControl()
@@ -378,10 +383,21 @@ private fun MapShortcuts(
 }
 
 @Composable
-private fun ZoomButtons(modifier: Modifier, zoom: (Int) -> Unit) {
-    Column(modifier.shadow(4.dp, RoundedCornerShape(22.dp)).background(Cute.colors.card, RoundedCornerShape(22.dp))) {
-        IconButton(onClick = { zoom(1) }) { Icon(Icons.Rounded.Add, "放大一級") }
-        IconButton(onClick = { zoom(-1) }) { Icon(Icons.Rounded.Remove, "縮小一級") }
+private fun ZoomButtons(zoom: (Int) -> Unit) {
+    Row(Modifier.clip(CircleShape).background(Cute.colors.card), verticalAlignment = Alignment.CenterVertically) {
+        ZoomStep(Icons.Rounded.Remove, "縮小一級") { zoom(-1) }
+        ZoomStep(Icons.Rounded.Add, "放大一級") { zoom(1) }
+    }
+}
+
+@Composable
+private fun ZoomStep(symbol: ImageVector, label: String, onClick: () -> Unit) {
+    // 讓 48 dp 全部可按，無須依賴相鄰按鈕延伸的觸控範圍。
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(symbol, label)
     }
 }
 
