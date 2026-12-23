@@ -170,7 +170,10 @@ fun DutyRowSheet(
 
     // 這個人今天在同一種勤務的其他時段
     fun elsewhere(personId: String): String? =
-        rows.withIndex().filter { (i, e) -> i != index && personId in e.people }.joinToString(" ") { it.value.label }.ifEmpty { null }
+        (listOfNotNull(data.absences[personId]?.let(data::nameOf)) + // 有事故的人標出來，但還是可以選
+            rows.withIndex().filter { (i, e) -> i != index && personId in e.people }.map { it.value.label })
+            .joinToString(" ").ifEmpty { null }
+    val pool = data.dutyPool(duty)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -221,7 +224,7 @@ fun DutyRowSheet(
                         }
                     }
                 }
-                if (data.inCamp.size > 15) {
+                if (pool.size > 15) {
                     item(key = "search") {
                         OutlinedTextField(
                             value = query,
@@ -237,8 +240,8 @@ fun DutyRowSheet(
                         )
                     }
                 }
-                val shown = data.inCamp.filter { query.isBlank() || query.trim() in it.name }
-                item(key = "people-h") { SectionLabel("在營人員（${shown.size}）") }
+                val shown = pool.filter { query.isBlank() || query.trim() in it.name }
+                item(key = "people-h") { SectionLabel((if (duty.countsAsAbsence) "在營人員" else "全部人員") + "（${shown.size}）") }
                 item(key = "people") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         shown.forEach { p ->

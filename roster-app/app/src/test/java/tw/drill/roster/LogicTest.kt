@@ -223,9 +223,9 @@ class LogicTest {
         // 再點一次取消
         d = d.toggleDuty(g, 8, d.id("甲"))
         assertEquals(listOf("06-08"), d.dutiesOf(d.id("甲")).map { it.third.label })
-        // 事故的人從今天的勤務拿掉
+        // 衛哨跟事故分開算：請假的人衛哨還在
         d = d.markAbsent(d.id("甲"), d.id("休假"))
-        assertEquals(listOf("乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
+        assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
         // 改時段名稱、名單外的名字保留
         d = d.setDutyRow(g, 0, "0630-0830", setOf(d.id("乙")), listOf("王大明"))
         assertTrue(d.toText().endsWith("【衛哨】\n0630-0830：乙、王大明"))
@@ -251,8 +251,9 @@ class LogicTest {
         assertFalse(tomorrow.toText().contains("【衛哨】"))
         assertEquals(listOf("甲"), tomorrow.copy(dateEpochDay = d.dateEpochDay).peopleOf(d.dutyRows(GUARD_ID)[0]).map { it.name })
         // 事故只影響目前這天
-        val other = tomorrow.markAbsent(d.id("甲"), d.id("休假")).copy(dateEpochDay = d.dateEpochDay)
-        assertEquals(listOf("甲"), other.peopleOf(other.dutyRows(GUARD_ID)[0]).map { it.name })
+        val meal = d.toggleDuty(MEAL_ID, 0, d.id("甲"))
+        val other = meal.copy(dateEpochDay = d.dateEpochDay + 1).markAbsent(d.id("甲"), d.id("休假")).copy(dateEpochDay = d.dateEpochDay)
+        assertEquals(listOf("甲"), other.peopleOf(other.dutyRows(MEAL_ID).single()).map { it.name })
     }
 
     @Test fun separatorAndDutiesGoAfterRoster() {
@@ -584,5 +585,44 @@ class LogicTest {
         assertEquals(RELEASES.take(3), old.copy(seenVersion = from).unseenReleases)
         // 不認得的版本號：只顯示目前版本
         assertEquals(listOf(CURRENT_RELEASE), old.copy(seenVersion = "9.9.9").unseenReleases)
+    }
+
+    @Test fun guardAndAbsenceAreIndependent() {
+        var d = base()
+        val g = GUARD_ID
+        d = d.setDutyRow(g, 0, "06-08", setOf(d.id("甲"), d.id("乙")), emptyList())
+        // 標事故（單人、整批）都不動衛哨，人數各算各的
+        d = d.markAbsent(d.id("甲"), d.id("休假"))
+        d = d.setAbsenceMembers(d.id("公差"), setOf(d.id("乙")))
+        assertEquals(2, d.absentCount)
+        assertEquals(4, d.actual)
+        assertEquals(
+            "12/08（二） 操課編組\n實到：4　應到：6　事故：2\n\n休假（1）：甲\n公差（1）：乙\n—————————\n【衛哨】\n06-08：甲、乙",
+            d.toText(),
+        )
+        // 幫有事故的人加衛哨，事故不會被取消；衛哨可以選全部人
+        d = d.togglePersonDuty(g, 1, d.id("甲"))
+        assertEquals(d.id("休假"), d.absences[d.id("甲")])
+        assertEquals(listOf("甲"), d.peopleOf(d.dutyRows(g)[1]).map { it.name })
+        assertEquals(6, d.dutyPool(d.duty(g)!!).size)
+        // 站衛哨不算事故，也不影響編組
+        d = d.toggleDuty(g, 2, d.id("丙"))
+        assertEquals(2, d.absentCount)
+        assertTrue(d.present.any { it.name == "丙" })
+        // 餐勤本身是事故：會取代原本的事故，不重複算
+        assertEquals(4, d.dutyPool(d.duty(MEAL_ID)!!).size)
+        d = d.togglePersonDuty(MEAL_ID, 0, d.id("甲"))
+        assertEquals(null, d.absences[d.id("甲")])
+        assertEquals(2, d.absentCount)
+        assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
+    }
+
+    @Test fun deletedPersonLeavesNoEmptyDutyRow() {
+        var d = base()
+        d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        d = d.copy(dateEpochDay = d.dateEpochDay + 1).setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲")), emptyList())
+        d = d.remove(ListRef.People, d.id("甲"))
+        assertTrue(d.duty(GUARD_ID)!!.days.values.all { rows -> rows.all { it.isEmpty } })
+        assertFalse(d.toText().contains("【衛哨】"))
     }
 }

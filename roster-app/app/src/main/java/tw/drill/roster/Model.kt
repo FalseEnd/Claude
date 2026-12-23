@@ -109,7 +109,10 @@ data class AppData(
     /** 目前畫面（全天／上午／下午）的分配。 */
     val assign: Map<String, String> get() = assignOf(pm)
 
-    /** 沒有請假、公差等事故的人（還沒扣掉算事故的勤務）。勤務選人用這個。 */
+    /** 這種勤務可以選的人：衛哨跟事故分開算，全部人都能選；算事故的勤務只能選沒有其他事故的人。 */
+    fun dutyPool(duty: DutyList): List<Item> = if (duty.countsAsAbsence) inCamp else people
+
+    /** 沒有請假、公差等事故的人（還沒扣掉算事故的勤務）。 */
     val inCamp: List<Item> get() = people.filter { it.id !in absences }
     /** 今天排在「算事故」勤務（餐勤）的人 id；已經有其他事故的不重複算。 */
     val dutyAbsentIds: Set<String> get() =
@@ -249,13 +252,20 @@ data class AppData(
     private fun withAssign(map: Map<String, String>) =
         current?.let { c -> updateRoster(c.id) { if (isPm) it.copy(pmAssign = map) else it.copy(assign = map) } } ?: this
 
-    /** 這些人不在營：從所有編組和衛哨中拿掉。 */
+    /** 這些人不在營：從所有編組、以及算事故的勤務（餐勤）拿掉。 */
     private fun release(ids: Set<String>) = copy(
         rosters = rosters.map { it.copy(assign = it.assign - ids, pmAssign = it.pmAssign - ids) },
         duties = duties.map { d ->
+            // 衛哨等跟事故分開算：請假的人衛哨照留；只有本身算事故的勤務（餐勤）才拿掉，避免重複算
+            if (!d.countsAsAbsence) return@map d
             val today = d.days[dateEpochDay] ?: return@map d
             d.copy(days = d.days + (dateEpochDay to today.map { e -> e.copy(people = e.people.filter { it !in ids }) }))
         },
+    )
+
+    /** 從名單刪除的人：所有日期的勤務都拿掉。 */
+    private fun purgeDuties(id: String) = copy(
+        duties = duties.map { d -> d.copy(days = d.days.mapValues { (_, rows) -> rows.map { it.copy(people = it.people - id) } }) },
     )
 
     fun select(rosterId: String): AppData = copy(currentId = rosterId)
@@ -278,7 +288,7 @@ data class AppData(
     fun setColor(personId: String, color: String?): AppData =
         copy(people = people.map { if (it.id == personId) it.copy(color = color) else it })
 
-    /** 事故名單改成 selected：被選的人移入此事故（從工作與衛哨中移除），沒被選的人回到在營。 */
+    /** 事故名單改成 selected：被選的人移入此事故（從編組和餐勤移除，衛哨不動），沒被選的人回到在營。 */
     fun setAbsenceMembers(typeId: String, selected: Set<String>): AppData =
         release(selected).copy(absences = absences.filterValues { it != typeId } + selected.associateWith { typeId })
 
@@ -332,6 +342,10 @@ data class AppData(
                 it[index] = DutyEntry(label.trim().ifEmpty { rows[index].label }, people.map { p -> p.id }.filter { id -> id in selected }, others)
             }
         }
+
+    /** 點某人的勤務：衛哨不影響事故；餐勤本身算事故，所以會取代原本的事故。 */
+    fun togglePersonDuty(dutyId: String, index: Int, personId: String): AppData =
+        (if (duty(dutyId)?.countsAsAbsence == true) markAbsent(personId, null) else this).toggleDuty(dutyId, index, personId)
 
     fun toggleDuty(dutyId: String, index: Int, personId: String): AppData = updateRows(dutyId) { rows ->
         rows.mapIndexed { i, e ->
@@ -401,7 +415,7 @@ data class AppData(
         if (ref == ListRef.Rosters && rosters.size <= 1) return this
         val d = withList(ref, list(ref).filter { it.id != id })
         return when (ref) {
-            ListRef.People -> d.release(setOf(id)).copy(absences = absences - id)
+            ListRef.People -> d.release(setOf(id)).purgeDuties(id).copy(absences = absences - id)
             ListRef.Absence -> d.copy(absences = absences.filterValues { it != id })
             ListRef.Duties, is ListRef.Slots -> d
             ListRef.Rosters -> if (currentId == id) d.copy(currentId = d.rosters.first().id) else d

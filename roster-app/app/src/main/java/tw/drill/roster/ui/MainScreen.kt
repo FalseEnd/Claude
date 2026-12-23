@@ -424,7 +424,7 @@ fun MainScreen(
                 onDismiss = { personSheet = null },
                 onAssign = { taskId -> onUpdate { it.markAbsent(id, null).assignOne(id, taskId) }; personSheet = null },
                 onAbsent = { typeId -> onUpdate { it.markAbsent(id, typeId) }; personSheet = null },
-                onToggleDuty = { dutyId, i -> onUpdate { it.markAbsent(id, null).toggleDuty(dutyId, i, id) } },
+                onToggleDuty = { dutyId, i -> onUpdate { it.togglePersonDuty(dutyId, i, id) } },
                 onColor = { key -> onUpdate { it.setColor(id, key) } },
             )
         }

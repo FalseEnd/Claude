@@ -12,6 +12,13 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.9.0", "2026-12-23",
+        listOf(
+            "衛哨跟事故分開算：標記事故不會動到衛哨，加衛哨也不會取消事故",
+            "排衛哨時可以選全部人員，有事故的人名字旁會標出事故",
+        ),
+    ),
+    Release(
         "2.8.0", "2026-12-09",
         listOf(
             "App 裡的圖示全部換成圓角風格，線條比較柔和",
