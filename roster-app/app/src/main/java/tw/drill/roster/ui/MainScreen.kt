@@ -40,10 +40,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EventBusy
@@ -67,14 +65,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,7 +91,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import tw.drill.roster.AppData
 import tw.drill.roster.Item
 import tw.drill.roster.ListRef
@@ -135,9 +127,10 @@ fun MainScreen(
     var showPreview by remember { mutableStateOf(initialPreview) }
     var showDate by remember { mutableStateOf(false) }
     var showAuto by remember { mutableStateOf(false) }
-    var pendingSend by remember { mutableStateOf<(() -> Unit)?>(null) }
     /** 正在改的勤務列：(勤務 id, 第幾列；null＝新增) */
     var dutyEdit by remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    /** 有人沒分配時，等使用者確認才做的複製或分享 */
+    var pendingSend by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pasting by remember { mutableStateOf<String?>(null) }
 
     /** 改資料並顯示可以復原的提示。 */
@@ -149,7 +142,7 @@ fun MainScreen(
 
     fun toast(message: String) = notice.show(message)
 
-    /** 有人沒分配時先確認，避免漏人。 */
+    /** 沒開自動歸入、又有人沒分配時先確認，避免漏人。 */
     fun guarded(action: () -> Unit) {
         if (data.missing.isNotEmpty()) pendingSend = action else action()
     }
@@ -255,11 +248,10 @@ fun MainScreen(
 
             // ---------- 編組 ----------
             item(key = "task-title") {
-                val done = data.present.size - data.unassigned.size
                 SectionHeader(
                     icon = Icons.Rounded.Groups,
                     title = data.title,
-                    meta = if (data.tasks.isEmpty()) "" else "$done / ${data.present.size}",
+                    meta = if (data.missing.isEmpty()) "${data.present.size} 人" else "${data.present.size - data.unassigned.size} / ${data.present.size}",
                     tint = MaterialTheme.colorScheme.primary,
                     action = data.current?.let { r -> "編輯項目" to { onOpenSettings(ListRef.Tasks(r.id)) } },
                 )
@@ -283,32 +275,19 @@ fun MainScreen(
                     }
                 }
             }
+            if (!data.autoJoin && data.tasks.isEmpty()) {
+                item(key = "no-tasks") { NoTasksNote(data, Modifier.animateItem()) }
+            }
+            // 沒有事故、沒另外指派的人自動歸在這裡（關掉自動歸入時是待分配）
+            item(key = "auto") {
+                AutoCard(
+                    data = data,
+                    onPerson = { personSheet = it.id },
+                    onAuto = { showAuto = true },
+                    modifier = Modifier.animateItem(),
+                )
+            }
             if (data.tasks.isNotEmpty()) {
-                item(key = "progress") {
-                    val done = data.present.size - data.unassigned.size
-                    val progress by animateFloatAsState(
-                        if (data.present.isEmpty()) 1f else done.toFloat() / data.present.size, label = "p",
-                    )
-                    val color by animateColorAsState(
-                        if (data.unassigned.isEmpty()) LocalExtra.current.ok else MaterialTheme.colorScheme.primary, label = "c",
-                    )
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 12.dp).height(4.dp).clip(CircleShape),
-                        color = color,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        drawStopIndicator = {},
-                        gapSize = 0.dp,
-                    )
-                }
-                item(key = "pool") {
-                    PoolCard(
-                        data = data,
-                        onPerson = { personSheet = it.id },
-                        onAuto = { showAuto = true },
-                        modifier = Modifier.animateItem(),
-                    )
-                }
                 item(key = "tasks-" + data.currentId + data.isPm) {
                     GroupedCard(Modifier.animateItem()) {
                         data.tasks.forEachIndexed { i, t ->
@@ -325,8 +304,6 @@ fun MainScreen(
                         }
                     }
                 }
-            } else {
-                item(key = "no-tasks") { NoTasksNote(data, Modifier.animateItem()) }
             }
 
             // ---------- 衛哨、餐勤…（今天） ----------
@@ -397,12 +374,12 @@ fun MainScreen(
                 PickerSheet(
                     title = if (half.isEmpty()) task.name else "$half・${task.name}",
                     groups = listOf(
-                        "待分配" to (mine + free).sortedBy { data.people.indexOf(it) },
+                        data.poolName to (mine + free).sortedBy { data.people.indexOf(it) },
                         "已在其他組（選了會移過來）" to data.present.filter { it !in free && it !in mine },
                     ),
                     initial = mine.map { it.id }.toSet(),
                     statusOf = { p -> data.assign[p.id]?.takeIf { it != task.id }?.let(data::nameOf) },
-                    quickLabel = "全選待分配",
+                    quickLabel = "全選${data.poolName}",
                     quickIds = free.map { it.id }.toSet(),
                     onDismiss = { picker = null },
                     onConfirm = { sel ->
@@ -499,15 +476,14 @@ fun MainScreen(
     }
 
     pendingSend?.let { action ->
-        val total = data.missing.sumOf { it.second.size }
         AlertDialog(
             onDismissRequest = { pendingSend = null },
-            title = { Text("還有 $total 人沒有任務") },
+            title = { Text("還有 ${data.missing.sumOf { it.second.size }} 人沒有任務") },
             text = {
                 Text(
                     data.missing.joinToString("\n") { (label, ps) ->
                         (if (label.isEmpty()) "" else "$label：") + ps.joinToString("、") { it.name }
-                    } + "\n\n每個人都要有事情，確定要先送出嗎？",
+                    } + "\n\n確定要先送出嗎？",
                 )
             },
             confirmButton = { TextButton(onClick = { pendingSend = null; action() }) { Text("仍要送出") } },
@@ -806,11 +782,10 @@ private fun AddPill(label: String, onClick: () -> Unit) {
     }
 }
 
-/** 上午／下午切換，旁邊顯示還有幾人沒排。 */
+/** 上午／下午切換；沒開自動歸入時，旁邊顯示還有幾人沒排。 */
 @Composable
 private fun HalfSwitch(pm: Boolean, amLeft: Int, pmLeft: Int, onPm: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val extra = LocalExtra.current
     Row(
         modifier
             .fillMaxWidth()
@@ -839,10 +814,8 @@ private fun HalfSwitch(pm: Boolean, amLeft: Int, pmLeft: Int, onPm: (Boolean) ->
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) cs.onSurface else cs.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(6.dp))
-                if (left == 0) {
-                    Icon(Icons.Rounded.Check, "排好了", tint = extra.ok, modifier = Modifier.size(16.dp))
-                } else {
+                if (left > 0) {
+                    Spacer(Modifier.width(6.dp))
                     Text("缺 $left", style = MaterialTheme.typography.labelMedium, color = cs.tertiary)
                 }
             }
@@ -850,54 +823,35 @@ private fun HalfSwitch(pm: Boolean, amLeft: Int, pmLeft: Int, onPm: (Boolean) ->
     }
 }
 
+/** 自動歸在編組本身的人（操課、週保養…）；有項目時可以點名字另外指派，或平均分到各項目。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PoolCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit, modifier: Modifier = Modifier) {
-    val left = data.unassigned
-    val extra = LocalExtra.current
+private fun AutoCard(data: AppData, onPerson: (Item) -> Unit, onAuto: () -> Unit, modifier: Modifier = Modifier) {
+    val people = data.unassigned
     val cs = MaterialTheme.colorScheme
-    if (data.present.isEmpty()) return
-    if (left.isEmpty()) {
-        Row(
-            modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.Check, null, tint = extra.ok, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "在營 ${data.present.size} 人都排好了",
-                style = MaterialTheme.typography.bodyMedium,
-                color = extra.ok,
-            )
-        }
-        return
-    }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(cs.tertiaryContainer.copy(alpha = if (extra.dark) 0.6f else 0.55f))
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("待分配", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.width(8.dp))
-            Text("${left.size}", style = MaterialTheme.typography.labelLarge, color = cs.tertiary, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onAuto) {
-                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("平均分配")
+    if (people.isEmpty()) return
+    GroupedCard(modifier.padding(bottom = if (data.tasks.isEmpty()) 0.dp else 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 14.dp)) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(data.poolName, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(8.dp))
+                Text("${people.size}", style = MaterialTheme.typography.labelLarge, color = if (data.autoJoin) cs.primary else cs.tertiary, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                if (data.tasks.isNotEmpty()) {
+                    TextButton(onClick = onAuto) {
+                        Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("平均分配")
+                    }
+                }
             }
-        }
-        FlowRow(
-            Modifier.padding(end = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            left.forEach { p -> NameChip(p, cs.surfaceContainerLowest) { onPerson(p) } }
+            FlowRow(
+                Modifier.padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                people.forEach { p -> NameChip(p, LocalExtra.current.chip) { onPerson(p) } }
+            }
         }
     }
 }

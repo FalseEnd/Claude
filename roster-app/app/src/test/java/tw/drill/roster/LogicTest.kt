@@ -138,14 +138,13 @@ class LogicTest {
             【上午】
             佈置靶場勤務（2）：丙、丁
             第一波（1）：戊
-            未分配（1）：己
+            射擊（1）：己
 
             【下午】
             第二波（4）：丙、丁、戊、己
             """.trimIndent(),
             d.toText(),
         )
-        assertEquals(listOf("上午" to listOf("己")), d.missing.map { (h, ps) -> h to ps.map { it.name } })
     }
 
     @Test fun amAndPmAreSeparate() {
@@ -155,7 +154,7 @@ class LogicTest {
         d = d.setPm(true)
         assertTrue(d.membersOf(d.id("第一波")).isEmpty())
         assertEquals(6, d.unassigned.size)
-        assertEquals(listOf(5, 6), d.missing.map { it.second.size })
+        assertEquals(5, d.setPm(false).unassigned.size)
         // 下午照上午排
         d = d.copyAmToPm()
         assertEquals(listOf("甲"), d.membersOf(d.id("第一波")).map { it.name })
@@ -171,10 +170,9 @@ class LogicTest {
         assertFalse(d.split)
         assertFalse(d.isPm)
         d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
-        assertEquals("12/08（二） 射擊編組\n實到：6　應到：6　事故：0\n\n第一波（1）：甲\n未分配（5）：乙、丙、丁、戊、己", d.toText())
+        assertEquals("12/08（二） 射擊編組\n實到：6　應到：6　事故：0\n\n第一波（1）：甲\n射擊（5）：乙、丙、丁、戊、己", d.toText())
         assertFalse(d.toText().contains("【編組】"))
         assertFalse(d.toText().contains("【上午】"))
-        assertEquals(listOf("" to 5), d.missing.map { it.first to it.second.size })
     }
 
     @Test fun personColorSurvivesRename() {
@@ -186,13 +184,56 @@ class LogicTest {
         assertEquals(null, d.people.first().color)
     }
 
-    @Test fun drillHasNoItemsSoNobodyIsUnassigned() {
+    @Test fun everyoneWithoutAbsenceJoinsTheRoster() {
         var d = base()
         assertEquals("操課編組", d.title)
         assertTrue(d.tasks.isEmpty())
-        assertTrue(d.unassigned.isEmpty())
         d = d.setAbsenceMembers(d.id("休假"), setOf(d.id("甲")))
-        assertEquals("12/08（二） 操課編組\n實到：5　應到：6　事故：1\n\n休假（1）：甲", d.toText())
+        val head = "實到：5　應到：6　事故：1\n\n休假（1）：甲\n\n"
+        assertEquals("12/08（二） 操課編組\n${head}操課（5）：乙、丙、丁、戊、己", d.toText())
+        // 換編組就自動變成那個編組；上下午都沒另外指派，只列一次
+        assertEquals("12/08（二） 週保養編組\n${head}週保養（5）：乙、丙、丁、戊、己", d.on("週保養編組").toText())
+        // 自己新增的編組也一樣
+        val own = d.addNames(ListRef.Rosters, "夜間演習").first
+        assertTrue(own.on("夜間演習編組").toText().endsWith("\n\n夜間演習（5）：乙、丙、丁、戊、己"))
+        // 取消事故就自動回來；餐勤算事故，不列
+        assertEquals(6, d.markAbsent(d.id("甲"), null).unassigned.size)
+        assertTrue(d.togglePersonDuty(MEAL_ID, 0, d.id("乙")).toText().endsWith("操課（4）：丙、丁、戊、己"))
+        // 指派到項目的人不重複列；只排上午時，下午全部人都在編組本身
+        d = d.on("週保養編組").let { it.setTaskMembers(it.id("武器保養"), setOf(it.id("乙"))) }
+        assertTrue(d.toText().endsWith("【上午】\n武器保養（1）：乙\n週保養（4）：丙、丁、戊、己\n\n【下午】\n週保養（5）：乙、丙、丁、戊、己"))
+        // 全部人都有事故：不列空的編組
+        d = d.setAbsenceMembers(d.id("休假"), d.people.map { it.id }.toSet())
+        assertTrue(d.toText().endsWith("休假（6）：甲、乙、丙、丁、戊、己"))
+    }
+
+    @Test fun autoJoinCanBeTurnedOff() {
+        assertTrue(base().autoJoin)
+        assertTrue(base().missing.isEmpty() && shoot().missing.isEmpty())
+        // 舊存檔沒有這個欄位：預設開啟
+        assertTrue(Json { ignoreUnknownKeys = true }.decodeFromString<AppData>("{}").autoJoin)
+        // 關掉：沒有項目的編組只列人數，不提醒
+        val drill = base().setAutoJoin(false)
+        assertEquals("12/08（二） 操課編組\n實到：6　應到：6　事故：0", drill.toText())
+        assertTrue(drill.missing.isEmpty())
+        // 有項目的編組：沒指派的列為未分配，上下午各自提醒
+        var d = shoot().setAutoJoin(false)
+        d = d.setTaskMembers(d.id("第一波"), setOf(d.id("甲")))
+        assertEquals("待分配", d.poolName)
+        assertEquals(listOf("上午" to 5, "下午" to 6), d.missing.map { it.first to it.second.size })
+        assertTrue(d.toText().endsWith("【上午】\n第一波（1）：甲\n未分配（5）：乙、丙、丁、戊、己\n\n【下午】\n未分配（6）：甲、乙、丙、丁、戊、己"))
+        // 再打開就回到自動，已經指派的不動
+        d = d.setAutoJoin(true)
+        assertTrue(d.missing.isEmpty())
+        assertTrue(d.toText().contains("第一波（1）：甲\n射擊（5）：乙、丙、丁、戊、己"))
+    }
+
+    @Test fun taskNamedLikeTheRosterIsMerged() {
+        var d = base()
+        d = d.addNames(ListRef.Tasks(d.currentId), "操課\n補課").first.setSplit(d.currentId, false)
+        d = d.setTaskMembers(d.id("操課"), setOf(d.id("乙"))).setTaskMembers(d.id("補課"), setOf(d.id("丙")))
+        // setTaskMembers 會保留其他項目的人
+        assertTrue(d.toText().endsWith("\n\n操課（5）：甲、乙、丁、戊、己\n補課（1）：丙"))
     }
 
     @Test fun shootingStartsWithRangeSetup() {
@@ -216,7 +257,7 @@ class LogicTest {
         d = d.toggleDuty(g, 8, d.id("甲"))
         assertEquals(listOf("甲", "乙"), d.peopleOf(d.dutyRows(g)[0]).map { it.name })
         assertEquals(
-            "12/08（二） 操課編組\n實到：6　應到：6　事故：0\n—————————\n【衛哨】\n06-08：甲、乙\n22-24：甲",
+            "12/08（二） 操課編組\n實到：6　應到：6　事故：0\n\n操課（6）：甲、乙、丙、丁、戊、己\n—————————\n【衛哨】\n06-08：甲、乙\n22-24：甲",
             d.toText(),
         )
         assertEquals(listOf("06-08", "22-24"), d.dutiesOf(d.id("甲")).map { it.third.label })
@@ -597,7 +638,7 @@ class LogicTest {
         assertEquals(2, d.absentCount)
         assertEquals(4, d.actual)
         assertEquals(
-            "12/08（二） 操課編組\n實到：4　應到：6　事故：2\n\n休假（1）：甲\n公差（1）：乙\n—————————\n【衛哨】\n06-08：甲、乙",
+            "12/08（二） 操課編組\n實到：4　應到：6　事故：2\n\n休假（1）：甲\n公差（1）：乙\n\n操課（4）：丙、丁、戊、己\n—————————\n【衛哨】\n06-08：甲、乙",
             d.toText(),
         )
         // 幫有事故的人加衛哨，事故不會被取消；衛哨可以選全部人

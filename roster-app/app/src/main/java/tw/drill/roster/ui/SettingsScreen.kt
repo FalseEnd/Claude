@@ -222,6 +222,32 @@ fun SettingsScreen(
                     Text(hint(ref, data), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (ref == ListRef.Rosters) {
+                item(key = "auto-join") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onUpdate { it.setAutoJoin(!it.autoJoin) } }
+                                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("自動排入編組", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (data.autoJoin) "沒有事故的人自動列在編組裡，例如「操課（18）：…」"
+                                    else "要自己指派項目，沒指派的人列為未分配，送出前會提醒",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = data.autoJoin, onCheckedChange = { v -> onUpdate { it.setAutoJoin(v) } })
+                        }
+                    }
+                }
+            }
             if (editingRoster != null) {
                 item(key = "split") {
                     Surface(

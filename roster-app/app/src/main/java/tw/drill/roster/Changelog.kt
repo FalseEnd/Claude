@@ -12,6 +12,15 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.11.0", "2026-12-23",
+        listOf(
+            "沒有事故的人自動歸在目前的編組：操課編組列成「操課（n）：…」，週保養編組列成「週保養（n）：…」",
+            "另外指派到項目的人列在項目，其他人留在編組名稱下，不會再列為未分配",
+            "不想自動排的話，到設定的「編組」頁關掉「自動排入編組」（預設開啟）",
+            "上下午都沒有另外指派項目時，名單只列一次",
+        ),
+    ),
+    Release(
         "2.10.0", "2026-12-23",
         listOf(
             "設定可以匯出匯入：設定頁右上角「匯出匯入」，存成檔案或直接分享到另一支手機",

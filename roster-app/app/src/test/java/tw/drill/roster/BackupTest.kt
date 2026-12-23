@@ -16,7 +16,7 @@ class BackupTest {
 
     /** 有顏色、事故、上下午編組、衛哨、餐勤和自訂分隔線的資料。 */
     private fun arranged(): AppData {
-        var d = people("甲、乙、丙、丁").select("r-maint").setSeparator("＊＊＊")
+        var d = people("甲、乙、丙、丁").select("r-maint").setSeparator("＊＊＊").setAutoJoin(false)
         d = d.setColor(d.id("甲"), "red").markAbsent(d.id("甲"), d.id("休假"))
         d = d.setDutyRow(GUARD_ID, 0, "06-08", setOf(d.id("甲"), d.id("乙")), listOf("支援兵"))
         d = d.togglePersonDuty(MEAL_ID, 0, d.id("丁"))
@@ -45,6 +45,7 @@ class BackupTest {
         val r = AppData(dateEpochDay = today).markSeen().restoreSettings(b)
         assertEquals(d.people, r.people)
         assertEquals("＊＊＊", r.separator)
+        assertFalse(r.autoJoin)
         assertEquals(4, r.actual)
         assertTrue(r.unseenReleases.isEmpty())
     }

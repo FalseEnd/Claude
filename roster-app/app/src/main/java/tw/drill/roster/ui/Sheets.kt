@@ -40,13 +40,12 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,7 +73,7 @@ import tw.drill.roster.Item
 import tw.drill.roster.SEPARATORS
 
 /**
- * 從名單點選人員。groups 依序顯示（例如「待分配」「已在其他組」），
+ * 從名單點選人員。groups 依序顯示（例如「週保養」「已在其他組」），
  * statusOf 讓已經有歸屬的人顯示目前在哪。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -251,6 +250,7 @@ fun PersonSheet(
         absentType != null -> "事故：${data.nameOf(absentType)}"
         dutyAbsent != null -> "事故：$dutyAbsent"
         task != null -> "${half.ifEmpty { "目前" }}：${data.nameOf(task)}"
+        data.autoJoin -> "${half.ifEmpty { "目前" }}：${data.autoName}"
         else -> "還沒有任務"
     }
     ModalBottomSheet(
@@ -337,7 +337,7 @@ fun PersonSheet(
                 OutlinedButton(
                     onClick = { if (absentType != null) onAbsent(null) else onAssign(null) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) { Text(if (absentType != null) "取消事故，回到在營" else "移出${data.nameOf(task!!)}，改回待分配") }
+                ) { Text(if (absentType != null) "取消事故，回到在營" else "移出${data.nameOf(task!!)}，回到${data.poolName}") }
             }
 
             Spacer(Modifier.height(24.dp))

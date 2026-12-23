@@ -77,6 +77,8 @@ data class AppData(
     val duties: List<DutyList> = defaultDuties(),
     /** 複製文字時，編組和勤務之間的分隔線 */
     val separator: String = DEFAULT_SEPARATOR,
+    /** 沒有事故的人自動歸在目前的編組；關掉時要自己指派，沒指派的列為未分配並在送出前提醒。 */
+    val autoJoin: Boolean = true,
     val dateEpochDay: Long = LocalDate.now().toEpochDay(),
     /** 人員 id → 事故類別 id */
     val absences: Map<String, String> = emptyMap(),
@@ -135,17 +137,27 @@ data class AppData(
 
     fun absentOf(typeId: String): List<Item> = people.filter { absences[it.id] == typeId }
     fun membersOf(taskId: String): List<Item> = present.filter { assign[it.id] == taskId }
-    /** 還沒分配的人。編組沒有項目（例如操課）時大家都參加，不算未分配。 */
+    /** 沒有事故、也沒另外指派項目的人自動歸在這裡：操課編組就是「操課」，週保養編組就是「週保養」。 */
+    val autoName: String get() = title.removeSuffix("編組").ifEmpty { title }
+
+    /** 還沒指派項目的人，畫面上叫什麼。 */
+    val poolName: String get() = if (autoJoin) autoName else "待分配"
+
+    /**
+     * 沒有事故、也沒有另外指派項目的人：自動歸入時算在編組本身（autoName），否則是未分配。
+     * 不自動歸入、編組又沒有項目時，沒有東西可以分配，所以沒有人算未分配。
+     */
     private fun unassignedOf(pm: Boolean): List<Item> {
-        if (tasks.isEmpty()) return emptyList()
+        if (!autoJoin && tasks.isEmpty()) return emptyList()
         val a = assignOf(pm)
         return present.filter { p -> a[p.id]?.let { t -> tasks.any { it.id == t } } != true }
     }
     val unassigned: List<Item> get() = unassignedOf(pm)
 
-    /** 送出前檢查：每個時段還沒分配的人，例如 [("上午", […]), ("下午", […])]。 */
+    /** 送出前要提醒的人：關掉自動歸入時，每個時段還沒分配的人，例如 [("上午", […]), ("下午", […])]。 */
     val missing: List<Pair<String, List<Item>>> get() =
-        (if (split) listOf("上午" to unassignedOf(false), "下午" to unassignedOf(true)) else listOf("" to unassignedOf(false)))
+        if (autoJoin) emptyList()
+        else (if (split) listOf("上午" to unassignedOf(false), "下午" to unassignedOf(true)) else listOf("" to unassignedOf(false)))
             .filter { it.second.isNotEmpty() }
 
     // ---------- 勤務（衛哨、餐勤…），以目前日期為準 ----------
@@ -323,6 +335,8 @@ data class AppData(
         return withAssign(next)
     }
 
+    fun setAutoJoin(on: Boolean): AppData = copy(autoJoin = on)
+
     fun setSeparator(s: String): AppData = copy(separator = s.trim())
 
     fun clearAssign(): AppData = withAssign(emptyMap())
@@ -443,24 +457,30 @@ data class AppData(
             }
         }
 
-        val halves = if (split) listOf("【上午】" to false, "【下午】" to true) else listOf("" to false)
+        // 上下午都沒有另外指派項目時，兩邊一模一樣，列一次就好
+        val anyTask = listOf(false, true).any { unassignedOf(it).size < present.size }
+        val halves = if (split && (anyTask || !autoJoin)) listOf("【上午】" to false, "【下午】" to true) else listOf("" to false)
         for ((header, half) in halves) {
             val a = assignOf(half)
             val taskGroups = tasks.map { t -> t to present.filter { a[it.id] == t.id } }.filter { it.second.isNotEmpty() }
-            val left = unassignedOf(half)
-            if (taskGroups.isEmpty() && left.isEmpty()) continue
+            // 剩下的人自動列在編組名稱下（關掉時列為未分配）；剛好有同名的項目就合成一行
+            val rest = if (autoJoin) autoName else "未分配"
+            val auto = unassignedOf(half)
+            val groups = taskGroups.map { (t, ps) -> t.name to ps }.toMutableList()
+            if (auto.isNotEmpty()) {
+                val i = groups.indexOfFirst { it.first == rest }
+                if (i >= 0) groups[i] = rest to present.filter { it in groups[i].second || it in auto }
+                else groups += rest to auto
+            }
+            if (groups.isEmpty()) continue
             appendLine()
             if (header.isNotEmpty()) {
                 appendLine()
                 append(header)
             }
-            for ((t, ps) in taskGroups) {
+            for ((name, ps) in groups) {
                 appendLine()
-                append("${t.name}（${ps.size}）：${ps.joinToString("、") { it.name }}")
-            }
-            if (left.isNotEmpty()) {
-                appendLine()
-                append("未分配（${left.size}）：${left.joinToString("、") { it.name }}")
+                append("$name（${ps.size}）：${ps.joinToString("、") { it.name }}")
             }
         }
 

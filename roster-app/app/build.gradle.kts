@@ -15,8 +15,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 發新版時跟 Changelog.kt 一起改：versionName＝最新版本，versionCode＝版本筆數
-        versionCode = 17
-        versionName = "2.10.0"
+        versionCode = 18
+        versionName = "2.11.0"
     }
 
     buildTypes {
