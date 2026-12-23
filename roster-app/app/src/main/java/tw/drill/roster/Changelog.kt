@@ -12,6 +12,14 @@ data class Release(val version: String, val date: String, val notes: List<String
 
 val RELEASES: List<Release> = listOf(
     Release(
+        "2.10.0", "2026-12-23",
+        listOf(
+            "設定可以匯出匯入：設定頁右上角「匯出匯入」，存成檔案或直接分享到另一支手機",
+            "匯出時可以選只有設定，或連排好的事故、編組、衛哨、餐勤一起",
+            "匯入前會先顯示檔案內容再確認，匯入後可以按「復原」",
+        ),
+    ),
+    Release(
         "2.9.0", "2026-12-23",
         listOf(
             "衛哨跟事故分開算：標記事故不會動到衛哨，加衛哨也不會取消事故",

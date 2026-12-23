@@ -129,6 +129,7 @@ fun SettingsScreen(
     var renaming by remember { mutableStateOf<Item?>(null) }
     var coloring by remember { mutableStateOf<String?>(null) }
     var about by remember { mutableStateOf(false) }
+    var backup by remember { mutableStateOf(false) }
     val notice = rememberNoticeState()
     val scope = rememberCoroutineScope()
 
@@ -172,9 +173,8 @@ fun SettingsScreen(
                     },
                     actions = {
                         if (subRef == null) {
+                            TextButton(onClick = { backup = true }) { Text("匯出匯入") }
                             TextButton(onClick = { about = true }) {
-                                Icon(Icons.Rounded.Info, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
                                 Text("v${CURRENT_RELEASE.version}")
                             }
                         }
@@ -422,6 +422,8 @@ fun SettingsScreen(
             },
         )
     }
+
+    BackupHost(data, open = backup, onClose = { backup = false }, onUpdate = onUpdate, say = ::say)
 
     if (about) {
         ReleaseNotesDialog(title = "版本資訊", releases = RELEASES, onDismiss = { about = false }, button = "關閉")
